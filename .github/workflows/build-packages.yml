@@ -42,7 +42,7 @@ jobs:
             sdk_url: "https://downloads.openwrt.org/releases/23.05.6/targets/x86/64/openwrt-sdk-23.05.6-x86-64_gcc-12.3.0_musl.Linux-x86_64.tar.xz"
             sdk_ext: "xz"
 
-          # OpenWrt 24.10 can emit apk packages via CONFIG_USE_APK
+          # OpenWrt 25.12 uses apk by default, so the output is .apk
           - id: apk-qualcomm-ipq807x
             openwrt: "25.12.6"
             feed_branch: "openwrt-25.12"
