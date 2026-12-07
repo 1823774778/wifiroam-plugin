@@ -183,24 +183,27 @@ jobs:
           ls -l dist
 
       - name: Bundle packages
+        env:
+          PKG_ID: ${{ matrix.id }}
         run: |
           mkdir -p bundle
           for f in dist/*.ipk dist/*.apk; do
             [ -e "$f" ] || continue
-            cp "$f" "bundle/${f#dist/${{ matrix.id }}-}"
+            base="${f##*/}"
+            cp "$f" "bundle/${base#"$PKG_ID"-}"
           done
-          if [[ "${{ matrix.id }}" == apk-* ]]; then
-            cat > bundle/readme.txt <<'EOF'
-          四个安装文件上传到路由器目录，执行：
-          apk add --allow-untrusted ucode-mod-socket*.apk wifiroam-*.apk luci-app-wifiroam-*.apk luci-i18n-wifiroam-zh-cn-*.apk
-          EOF
+          if [[ "$PKG_ID" == apk-* ]]; then
+            printf '%s\n' \
+              '四个安装文件上传到路由器目录，执行：' \
+              'apk add --allow-untrusted ucode-mod-socket*.apk wifiroam-*.apk luci-app-wifiroam-*.apk luci-i18n-wifiroam-zh-cn-*.apk' \
+              > bundle/readme.txt
           else
-            cat > bundle/readme.txt <<'EOF'
-          四个安装文件上传到路由器目录，执行：
-          opkg install ucode-mod-socket_*.ipk wifiroam_*.ipk luci-app-wifiroam_*.ipk luci-i18n-wifiroam-zh-cn_*.ipk
-          EOF
+            printf '%s\n' \
+              '四个安装文件上传到路由器目录，执行：' \
+              'opkg install ucode-mod-socket_*.ipk wifiroam_*.ipk luci-app-wifiroam_*.ipk luci-i18n-wifiroam-zh-cn_*.ipk' \
+              > bundle/readme.txt
           fi
-          (cd bundle && zip -q "../dist/wifiroam-${{ matrix.id }}.zip" *)
+          (cd bundle && zip -q "../dist/wifiroam-$PKG_ID.zip" ./*)
           ls -l dist
 
       - name: Upload packages
