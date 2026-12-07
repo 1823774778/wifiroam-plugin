@@ -190,3 +190,4 @@ apk add --allow-untrusted ./*ucode-mod-socket*.apk ./*wifiroam*.apk
 ## 许可证
 
 [GPL-2.0-or-later](https://www.gnu.org/licenses/old-licenses/gpl-2.0.html)
+1796672314
