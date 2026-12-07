@@ -58,9 +58,6 @@ msgstr "MAC 地址"
 msgid "MAC Address"
 msgstr "MAC 地址"
 
-msgid "Member APs"
-msgstr "成员 AP"
-
 msgid "Seamless roaming enabled"
 msgstr "无缝漫游已开启"
 
@@ -432,9 +429,6 @@ msgstr "部分 AP 应用漫游配置失败"
 
 msgid "request rejected"
 msgstr "请求被拒绝"
-
-msgid "Failed"
-msgstr "失败"
 
 msgid "Plugin Service"
 msgstr "插件服务"
@@ -877,3 +871,201 @@ msgstr "应用识别只能在主路由（CAP）上配置。"
 
 msgid "Enable \"App Usage & Access Control\" on the Clients page first."
 msgstr "请先在「设备」页开启「应用使用与访问控制」。"
+
+msgid "%d online / %d total"
+msgstr "%d 台在线 / 共 %d 台"
+
+msgid "%d recognized MACs"
+msgstr "已识别 %d 个 MAC"
+
+msgid "Allowed now"
+msgstr "当前允许"
+
+msgid "Auto (no pin)"
+msgstr "自动（不固定）"
+
+msgid "Blocked apps without usage in this period"
+msgstr "本时段无使用但已被禁止的应用"
+
+msgid "Blocked hours"
+msgstr "禁止上网时段"
+
+msgid "Blocked now"
+msgstr "当前已禁止"
+
+msgid "Configuration sent, waiting for member APs to confirm..."
+msgstr "配置已下发，正在等待成员 AP 确认..."
+
+msgid "Configure on the main AP"
+msgstr "请在主路由上配置"
+
+msgid "Days"
+msgstr "星期"
+
+msgid "Device grouping"
+msgstr "设备分组"
+
+msgid "Device is already online"
+msgstr "设备已在线"
+
+msgid "Device not found in history"
+msgstr "历史记录中未找到该设备"
+
+msgid "Device paired successfully"
+msgstr "设备配对成功"
+
+msgid "Device separated"
+msgstr "设备已拆分"
+
+msgid "Edit"
+msgstr "编辑"
+
+msgid "Every day"
+msgstr "每天"
+
+msgid "Failed to send magic packet"
+msgstr "魔术包发送失败"
+
+msgid "Forced reconnect"
+msgstr "强制重连"
+
+msgid "Internet Schedule"
+msgstr "上网时段"
+
+msgid "Invalid AP"
+msgstr "AP 无效"
+
+msgid "Invalid MAC address"
+msgstr "MAC 地址无效"
+
+msgid "Last Seen"
+msgstr "最后出现"
+
+msgid "Last connection"
+msgstr "最后连接方式"
+
+msgid "Last offline"
+msgstr "最后离线"
+
+msgid "Last online"
+msgstr "最后在线"
+
+msgid "Link to main AP is down"
+msgstr "与主路由的连接已断开"
+
+msgid "Loading..."
+msgstr "加载中..."
+
+msgid "Magic packet sent to %s"
+msgstr "已向 %s 发送魔术包"
+
+msgid "Manually separated"
+msgstr "已手动拆分"
+
+msgid "No configuration has been applied yet."
+msgstr "尚未下发任何配置。"
+
+msgid "No rule yet"
+msgstr "尚未设置规则"
+
+msgid "No usage"
+msgstr "无使用"
+
+msgid "Pairing request sent to"
+msgstr "配对请求已发送至"
+
+msgid "Pairing..."
+msgstr "正在配对..."
+
+msgid "Pinned AP"
+msgstr "固定 AP"
+
+msgid "Pinned to %s"
+msgstr "已固定到 %s"
+
+msgid "Recognized MAC addresses"
+msgstr "已识别的 MAC 地址"
+
+msgid "Remove failed"
+msgstr "移除失败"
+
+msgid "Removing..."
+msgstr "正在移除..."
+
+msgid "Resetting clears the network token; member APs must be paired again."
+msgstr "重置会清空网络 token，成员 AP 需要重新配对。"
+
+msgid "Roaming configuration applied to all APs"
+msgstr "漫游配置已下发到所有 AP"
+
+msgid "Saving..."
+msgstr "保存中..."
+
+msgid "Select at least one day"
+msgstr "请至少选择一天"
+
+msgid "Select at least one roaming SSID group."
+msgstr "请至少选择一个漫游 SSID 组。"
+
+msgid "Sending..."
+msgstr "发送中..."
+
+msgid "Sends a magic packet to the last known MAC"
+msgstr "向最后一次已知 MAC 发送魔术包"
+
+msgid "Separate this MAC address into its own device?"
+msgstr "将此 MAC 拆分为独立设备？"
+
+msgid "Smart Home"
+msgstr "智能家居"
+
+msgid "Split"
+msgstr "拆分"
+
+msgid "Strict enforcement"
+msgstr "严格模式"
+
+msgid "The schedule applies to every recognized MAC address of this device."
+msgstr "该时段适用于此设备的所有已识别 MAC 地址。"
+
+msgid "This device is now unconfigured"
+msgstr "此设备已重置为未组网"
+
+msgid "Unknown AP"
+msgstr "未知 AP"
+
+msgid "Wake failed"
+msgstr "唤醒失败"
+
+msgid "Wake on LAN"
+msgstr "网络唤醒"
+
+msgid "Weekdays"
+msgstr "工作日"
+
+msgid "Weekend"
+msgstr "周末"
+
+msgid "cannot open control connection to the device"
+msgstr "无法建立到设备的控制连接"
+
+msgid "device has no IP address yet"
+msgstr "设备尚未获取 IP 地址"
+
+msgid "device not found (it may have gone offline)"
+msgstr "未找到设备（可能已离线）"
+
+msgid "invalid MAC address"
+msgstr "MAC 地址无效"
+
+msgid "sub APs must be added by pairing from the main AP"
+msgstr "子 AP 需在主路由上配对添加"
+
+msgid "this device is not the main AP"
+msgstr "此设备不是主路由"
+
+msgid "timed out"
+msgstr "超时"
+
+msgid "waiting for the device to join..."
+msgstr "正在等待设备加入..."
