@@ -138,7 +138,7 @@ jobs:
           # CONFIG_ALL_KMODS is not set
           CONFIG_PACKAGE_wifiroam=m
           CONFIG_PACKAGE_luci-app-wifiroam=m
-          CONFIG_PACKAGE_luci-i18n-wifiroam-zh-cn=m
+          CONFIG_LUCI_LANG_zh_Hans=y
           CONFIG_PACKAGE_ucode-mod-socket=m
           EOF
           make defconfig
