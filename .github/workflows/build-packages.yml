@@ -22,25 +22,25 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # OpenWrt 23.05 uses opkg, so the output is .ipk
+          # OpenWrt 24.10 uses opkg, so the output is .ipk
           - id: ipk-qualcomm-ipq807x
-            openwrt: "23.05.6"
-            feed_branch: "openwrt-23.05"
-            target: "ipq807x/generic"
-            sdk_url: "https://downloads.openwrt.org/releases/23.05.6/targets/ipq807x/generic/openwrt-sdk-23.05.6-ipq807x-generic_gcc-12.3.0_musl.Linux-x86_64.tar.xz"
-            sdk_ext: "xz"
+            openwrt: "24.10.6"
+            feed_branch: "openwrt-24.10"
+            target: "qualcommax/ipq807x"
+            sdk_url: "https://downloads.openwrt.org/releases/24.10.6/targets/qualcommax/ipq807x/openwrt-sdk-24.10.6-qualcommax-ipq807x_gcc-13.3.0_musl.Linux-x86_64.tar.zst"
+            sdk_ext: "zst"
           - id: ipk-mediatek-filogic
-            openwrt: "23.05.6"
-            feed_branch: "openwrt-23.05"
+            openwrt: "24.10.6"
+            feed_branch: "openwrt-24.10"
             target: "mediatek/filogic"
-            sdk_url: "https://downloads.openwrt.org/releases/23.05.6/targets/mediatek/filogic/openwrt-sdk-23.05.6-mediatek-filogic_gcc-12.3.0_musl.Linux-x86_64.tar.xz"
-            sdk_ext: "xz"
+            sdk_url: "https://downloads.openwrt.org/releases/24.10.6/targets/mediatek/filogic/openwrt-sdk-24.10.6-mediatek-filogic_gcc-13.3.0_musl.Linux-x86_64.tar.zst"
+            sdk_ext: "zst"
           - id: ipk-x86-64
-            openwrt: "23.05.6"
-            feed_branch: "openwrt-23.05"
+            openwrt: "24.10.6"
+            feed_branch: "openwrt-24.10"
             target: "x86/64"
-            sdk_url: "https://downloads.openwrt.org/releases/23.05.6/targets/x86/64/openwrt-sdk-23.05.6-x86-64_gcc-12.3.0_musl.Linux-x86_64.tar.xz"
-            sdk_ext: "xz"
+            sdk_url: "https://downloads.openwrt.org/releases/24.10.6/targets/x86/64/openwrt-sdk-24.10.6-x86-64_gcc-13.3.0_musl.Linux-x86_64.tar.zst"
+            sdk_ext: "zst"
 
           # OpenWrt 25.12 uses apk by default, so the output is .apk
           - id: apk-qualcomm-ipq807x
@@ -71,7 +71,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             build-essential gettext git gawk libncurses-dev libssl-dev \
-            python3 rsync unzip wget file xz-utils zstd
+            python3 rsync unzip wget file xz-utils zstd zip
 
       - name: Download and extract SDK
         run: |
@@ -138,6 +138,8 @@ jobs:
           # CONFIG_ALL_KMODS is not set
           CONFIG_PACKAGE_wifiroam=m
           CONFIG_PACKAGE_luci-app-wifiroam=m
+          CONFIG_PACKAGE_luci-i18n-wifiroam-zh-cn=m
+          CONFIG_PACKAGE_ucode-mod-socket=m
           EOF
           make defconfig
 
@@ -171,13 +173,34 @@ jobs:
             cp "$f" "dist/${{ matrix.id }}-$(basename "$f")"
             found=1
           done < <(find sdk/bin/packages -type f \
-            \( -name 'wifiroam*.ipk' -o -name 'luci-app-wifiroam*.ipk' \
-               -o -name 'wifiroam*.apk' -o -name 'luci-app-wifiroam*.apk' \) -print0)
+            \( -name '*wifiroam*.ipk' -o -name '*wifiroam*.apk' \
+               -o -name 'ucode-mod-socket*.ipk' -o -name 'ucode-mod-socket*.apk' \) -print0)
           if [ "$found" -eq 0 ]; then
             echo "No packages found" >&2
             find sdk/bin -type f | head -50 >&2
             exit 1
           fi
+          ls -l dist
+
+      - name: Bundle packages
+        run: |
+          mkdir -p bundle
+          for f in dist/*.ipk dist/*.apk; do
+            [ -e "$f" ] || continue
+            cp "$f" "bundle/${f#dist/${{ matrix.id }}-}"
+          done
+          if [[ "${{ matrix.id }}" == apk-* ]]; then
+            cat > bundle/readme.txt <<'EOF'
+          四个安装文件上传到路由器目录，执行：
+          apk add --allow-untrusted ucode-mod-socket*.apk wifiroam-*.apk luci-app-wifiroam-*.apk luci-i18n-wifiroam-zh-cn-*.apk
+          EOF
+          else
+            cat > bundle/readme.txt <<'EOF'
+          四个安装文件上传到路由器目录，执行：
+          opkg install ucode-mod-socket_*.ipk wifiroam_*.ipk luci-app-wifiroam_*.ipk luci-i18n-wifiroam-zh-cn_*.ipk
+          EOF
+          fi
+          (cd bundle && zip -q "../dist/wifiroam-${{ matrix.id }}.zip" *)
           ls -l dist
 
       - name: Upload packages
@@ -202,5 +225,5 @@ jobs:
       - name: Create release
         uses: softprops/action-gh-release@v2
         with:
-          files: dist/*
+          files: dist/wifiroam-*.zip
           generate_release_notes: true

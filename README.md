@@ -108,31 +108,53 @@ make package/luci-app-wifiroam/compile V=s
 
 | 包格式 | OpenWrt 版本 | 目标平台 | 架构 |
 | --- | --- | --- | --- |
-| `.ipk` | 23.05.6 | Qualcomm IPQ807x（`ipq807x/generic`） | arm64_cortex-a53 |
-| `.ipk` | 23.05.6 | MediaTek Filogic（`mediatek/filogic`） | arm64_cortex-a53 |
-| `.ipk` | 23.05.6 | x86/64 | x86_64 |
+| `.ipk` | 24.10.6 | Qualcomm IPQ807x（`qualcommax/ipq807x`） | arm64_cortex-a53 |
+| `.ipk` | 24.10.6 | MediaTek Filogic（`mediatek/filogic`） | arm64_cortex-a53 |
+| `.ipk` | 24.10.6 | x86/64 | x86_64 |
 | `.apk` | 25.12.6 | Qualcomm IPQ807x（`qualcommax/ipq807x`） | arm64_cortex-a53 |
 | `.apk` | 25.12.6 | MediaTek Filogic（`mediatek/filogic`） | arm64_cortex-a53 |
 | `.apk` | 25.12.6 | x86/64 | x86_64 |
 
-每组会构建 `wifiroam` 与 `luci-app-wifiroam` 两个包，并作为 Actions Artifact 上传。推送 `v*` 标签时，所有安装包还会自动附加到对应的 GitHub Release。
+每组会构建以下 4 个包，并作为 Actions Artifact 上传：
+
+| 包名 | 内容 |
+| --- | --- |
+| `wifiroam` | 守护进程、DPI 辅助进程、init 脚本、默认配置 |
+| `luci-app-wifiroam` | LuCI 拓扑、终端、设置与高级设置页面 |
+| `luci-i18n-wifiroam-zh-cn` | 简体中文翻译 |
+| `ucode-mod-socket` | ucode socket 模块（部分固件源未提供，需要随包安装） |
+
+推送 `v*` 标签时，所有安装包会自动附加到对应的 GitHub Release。
 
 ## 安装与使用
 
-1. 在固件中集成或安装 `wifiroam` 与 `luci-app-wifiroam` 两个包，确保使用支持 802.11r 的 `wpad`（完整版，而非 `wpad-basic`）。
+1. 安装 `ucode-mod-socket`、`wifiroam`、`luci-app-wifiroam`、`luci-i18n-wifiroam-zh-cn` 四个包，确保使用支持 802.11r 的 `wpad`（完整版，而非 `wpad-basic`）。
 2. 登录 LuCI，进入 **网络管理 → 无线设置**，将主路由设置为 **主路由（CAP）**。
 3. 其他设备刷入同一固件并接入同一 LAN，在 **高级设置 → 成员 AP** 中发现并配对；子 AP 亦可通过配对请求自动切换为 SAP。
 4. 在 **高级设置** 中选择需要启用漫游的 SSID，设置 FT 模式、FT over DS、802.11k/v 和 RSSI 引导阈值，保存并下发。
 5. 在 **终端设备** 页查看设备历史、设置别名/分组/固定 AP、远程唤醒或配置定时断网。
 6. 在 **无线设置** 中统一修改主网络与访客网络，在 **拓扑** 页查看终端归属、信号和应用使用情况。
 
+从 Release 下载对应目标平台的 `wifiroam-<目标>.zip`，解压后得到四个安装包，在解压目录执行：
+
+```bash
+# OpenWrt 24.10 / opkg
+opkg update
+opkg install ./*ucode-mod-socket*.ipk ./*wifiroam*.ipk
+
+# OpenWrt 25.12 / apk（SDK 构建的包使用临时密钥签名）
+apk add --allow-untrusted ./*ucode-mod-socket*.apk ./*wifiroam*.apk
+```
+
+> `wifiroam` 依赖官方源中的 `libnetfilter-queue`、`libmnl`、`libnfnetlink`，DPI 功能另需 `kmod-nfnetlink-queue`（设备已有则无需安装）；请先执行 `opkg update` / `apk update` 并确保官方软件源可用。GitHub Actions 产出的 apk 使用 SDK 临时密钥签名，设备默认不信任，必须加 `--allow-untrusted` 或先将 SDK 公钥加入 `/etc/apk/keys`。
+
 > 建议 AP 之间使用有线回程；使用无线回程时请确保回程信道干扰可控，子 AP 检测到有线连通后会自动停用无线上行。
 
 ## 依赖
 
-- OpenWrt 23.05（opkg/ipk）或 25.12（apk）及以上
+- OpenWrt 24.10（opkg/ipk）或 25.12（apk）及以上
 - `ucode` 及 `ucode-mod-ubus`、`ucode-mod-uloop`、`ucode-mod-socket`、`ucode-mod-fs`、`ucode-mod-uci`、`ucode-mod-digest`
-- `libnetfilter-queue`、`libmnl`、`libnfnetlink`（DPI 进程）
+- `libnetfilter-queue`、`libmnl`、`libnfnetlink`（DPI 进程）；DPI 功能还需要 `kmod-nfnetlink-queue`（可选）
 - `wpad`（需包含 802.11r/802.11k/802.11v 支持）
 - LuCI（JS 视图模式）
 
