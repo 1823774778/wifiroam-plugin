@@ -1,0 +1,9 @@
+name: trigger-test
+on:
+  push:
+    branches: [main]
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - run: echo ok
