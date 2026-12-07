@@ -1,0 +1,193 @@
+name: Build OpenWrt packages
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: wifiroam-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: ${{ matrix.id }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # OpenWrt 23.05 uses opkg, so the output is .ipk
+          - id: ipk-qualcomm-ipq807x
+            openwrt: "23.05.6"
+            feed_branch: "openwrt-23.05"
+            target: "ipq807x/generic"
+            sdk_url: "https://downloads.openwrt.org/releases/23.05.6/targets/ipq807x/generic/openwrt-sdk-23.05.6-ipq807x-generic_gcc-12.3.0_musl.Linux-x86_64.tar.xz"
+            sdk_ext: "xz"
+          - id: ipk-mediatek-filogic
+            openwrt: "23.05.6"
+            feed_branch: "openwrt-23.05"
+            target: "mediatek/filogic"
+            sdk_url: "https://downloads.openwrt.org/releases/23.05.6/targets/mediatek/filogic/openwrt-sdk-23.05.6-mediatek-filogic_gcc-12.3.0_musl.Linux-x86_64.tar.xz"
+            sdk_ext: "xz"
+          - id: ipk-x86-64
+            openwrt: "23.05.6"
+            feed_branch: "openwrt-23.05"
+            target: "x86/64"
+            sdk_url: "https://downloads.openwrt.org/releases/23.05.6/targets/x86/64/openwrt-sdk-23.05.6-x86-64_gcc-12.3.0_musl.Linux-x86_64.tar.xz"
+            sdk_ext: "xz"
+
+          # OpenWrt 24.10 can emit apk packages via CONFIG_USE_APK
+          - id: apk-qualcomm-ipq807x
+            openwrt: "25.12.6"
+            feed_branch: "openwrt-25.12"
+            target: "qualcommax/ipq807x"
+            sdk_url: "https://downloads.openwrt.org/releases/25.12.6/targets/qualcommax/ipq807x/openwrt-sdk-25.12.6-qualcommax-ipq807x_gcc-14.3.0_musl.Linux-x86_64.tar.zst"
+            sdk_ext: "zst"
+          - id: apk-mediatek-filogic
+            openwrt: "25.12.6"
+            feed_branch: "openwrt-25.12"
+            target: "mediatek/filogic"
+            sdk_url: "https://downloads.openwrt.org/releases/25.12.6/targets/mediatek/filogic/openwrt-sdk-25.12.6-mediatek-filogic_gcc-14.3.0_musl.Linux-x86_64.tar.zst"
+            sdk_ext: "zst"
+          - id: apk-x86-64
+            openwrt: "25.12.6"
+            feed_branch: "openwrt-25.12"
+            target: "x86/64"
+            sdk_url: "https://downloads.openwrt.org/releases/25.12.6/targets/x86/64/openwrt-sdk-25.12.6-x86-64_gcc-14.3.0_musl.Linux-x86_64.tar.zst"
+            sdk_ext: "zst"
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential gettext git gawk libncurses-dev libssl-dev \
+            python3 rsync unzip wget file xz-utils zstd
+
+      - name: Download and extract SDK
+        run: |
+          mkdir -p sdk
+          curl -fL --retry 5 --retry-delay 5 --retry-all-errors --connect-timeout 30 \
+            -o "sdk.tar.${{ matrix.sdk_ext }}" "${{ matrix.sdk_url }}"
+          if [ "${{ matrix.sdk_ext }}" = "zst" ]; then
+            tar --zstd -xf "sdk.tar.zst" -C sdk --strip-components=1
+          else
+            tar -xJf "sdk.tar.xz" -C sdk --strip-components=1
+          fi
+
+      - name: Configure feeds
+        working-directory: sdk
+        run: |
+          cat > feeds.conf <<EOF
+          src-git base https://github.com/openwrt/openwrt.git^${{ matrix.feed_branch }}
+          src-git packages https://github.com/openwrt/packages.git^${{ matrix.feed_branch }}
+          src-git luci https://github.com/openwrt/luci.git^${{ matrix.feed_branch }}
+          EOF
+          git clone --depth 1 --branch "${{ matrix.feed_branch }}" \
+            https://github.com/openwrt/openwrt.git feeds/base
+          git clone --depth 1 --branch "${{ matrix.feed_branch }}" \
+            https://github.com/openwrt/packages.git feeds/packages
+          git clone --depth 1 --branch "${{ matrix.feed_branch }}" \
+            https://github.com/openwrt/luci.git feeds/luci
+          ./scripts/feeds update -i || true
+          test -f feeds/luci.index
+
+      - name: Add wifiroam packages
+        working-directory: sdk
+        run: |
+          rm -rf package/wifiroam feeds/luci/applications/luci-app-wifiroam
+          cp -a ../wifiroam package/wifiroam
+          cp -a ../luci-app-wifiroam feeds/luci/applications/luci-app-wifiroam
+          ./scripts/feeds update -i
+          ./scripts/feeds install -f luci-app-wifiroam
+
+      - name: Install feed packages
+        working-directory: sdk
+        run: |
+          ./scripts/feeds install -a -p luci
+          ./scripts/feeds install ucode libmnl libnfnetlink
+          ./scripts/feeds install libnetfilter-queue
+
+      - name: Select packages
+        working-directory: sdk
+        run: |
+          cat > .config <<EOF
+          # CONFIG_ALL is not set
+          # CONFIG_ALL_KMODS is not set
+          CONFIG_PACKAGE_wifiroam=m
+          CONFIG_PACKAGE_luci-app-wifiroam=m
+          EOF
+          make defconfig
+
+      - name: Build
+        working-directory: sdk
+        run: |
+          set -e
+          build() {
+            echo "== build $1 =="
+            make -j"$(nproc)" "$1" V=s >> build.log 2>&1 || {
+              echo "::group::Build log (tail)";
+              tail -n 300 build.log;
+              echo "::endgroup::";
+              exit 1;
+            }
+          }
+          : > build.log
+          build package/feeds/base/libmnl/compile
+          build package/feeds/base/libnfnetlink/compile
+          build package/feeds/packages/libnetfilter-queue/compile
+          build package/feeds/base/ucode/compile
+          build package/wifiroam/compile
+          build package/feeds/luci/luci-app-wifiroam/compile
+          tail -n 30 build.log
+
+      - name: Collect packages
+        run: |
+          mkdir -p dist
+          found=0
+          while IFS= read -r -d '' f; do
+            cp "$f" "dist/${{ matrix.id }}-$(basename "$f")"
+            found=1
+          done < <(find sdk/bin/packages -type f \
+            \( -name 'wifiroam*.ipk' -o -name 'luci-app-wifiroam*.ipk' \
+               -o -name 'wifiroam*.apk' -o -name 'luci-app-wifiroam*.apk' \) -print0)
+          if [ "$found" -eq 0 ]; then
+            echo "No packages found" >&2
+            find sdk/bin -type f | head -50 >&2
+            exit 1
+          fi
+          ls -l dist
+
+      - name: Upload packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: wifiroam-${{ matrix.id }}
+          path: dist/*
+          if-no-files-found: error
+
+  release:
+    name: Attach packages to release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Create release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
+          generate_release_notes: true

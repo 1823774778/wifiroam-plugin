@@ -102,6 +102,21 @@ make package/wifiroam/compile V=s
 make package/luci-app-wifiroam/compile V=s
 ```
 
+## GitHub Actions 自动构建
+
+仓库内置 [build-packages.yml](.github/workflows/build-packages.yml)，在 GitHub Actions 页面选择 **Build OpenWrt packages → Run workflow** 即可构建以下 6 组安装包：
+
+| 包格式 | OpenWrt 版本 | 目标平台 | 架构 |
+| --- | --- | --- | --- |
+| `.ipk` | 23.05.6 | Qualcomm IPQ807x（`ipq807x/generic`） | arm64_cortex-a53 |
+| `.ipk` | 23.05.6 | MediaTek Filogic（`mediatek/filogic`） | arm64_cortex-a53 |
+| `.ipk` | 23.05.6 | x86/64 | x86_64 |
+| `.apk` | 25.12.6 | Qualcomm IPQ807x（`qualcommax/ipq807x`） | arm64_cortex-a53 |
+| `.apk` | 25.12.6 | MediaTek Filogic（`mediatek/filogic`） | arm64_cortex-a53 |
+| `.apk` | 25.12.6 | x86/64 | x86_64 |
+
+每组会构建 `wifiroam` 与 `luci-app-wifiroam` 两个包，并作为 Actions Artifact 上传。推送 `v*` 标签时，所有安装包还会自动附加到对应的 GitHub Release。
+
 ## 安装与使用
 
 1. 在固件中集成或安装 `wifiroam` 与 `luci-app-wifiroam` 两个包，确保使用支持 802.11r 的 `wpad`（完整版，而非 `wpad-basic`）。
