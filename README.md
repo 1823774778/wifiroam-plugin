@@ -130,7 +130,7 @@ make package/luci-app-wifiroam/compile V=s
 
 ## 依赖
 
-- OpenWrt 23.05 / 24.10 及以上（同时兼容 opkg 与 apk 包管理器）
+- OpenWrt 23.05（opkg/ipk）或 25.12（apk）及以上
 - `ucode` 及 `ucode-mod-ubus`、`ucode-mod-uloop`、`ucode-mod-socket`、`ucode-mod-fs`、`ucode-mod-uci`、`ucode-mod-digest`
 - `libnetfilter-queue`、`libmnl`、`libnfnetlink`（DPI 进程）
 - `wpad`（需包含 802.11r/802.11k/802.11v 支持）
