@@ -1,7 +1,31 @@
 /*
- * wifiroam LuCI frontend - readable rewrite of luci-app-wifiroam 0.261115.15302.
- * Only formatting changed; every selector, property and value is unchanged.
+ * wifiroam LuCI frontend.
+ *
+ * Colours are derived from LuCI theme tokens when the active theme provides
+ * them (Bootstrap, Argon); the fallbacks preserve the original light look on
+ * themes without a CSS variable API.
  */
+:root {
+    --wr-bg: var(--background-color-high, var(--surface-color, #fff));
+    --wr-bg-soft: var(--background-color-medium, var(--surface-muted, #f5f5f5));
+    --wr-bg-low: var(--background-color-low, var(--surface-raised, #fafbfc));
+    --wr-text: var(--text-color-high, var(--text-color, #374151));
+    --wr-text-strong: var(
+        --text-color-highest,
+        var(--text-strong, var(--text-color-high, var(--text-color, #1f2937)))
+    );
+    --wr-muted: var(--text-color-medium, var(--muted-text, #90a4ae));
+    --wr-border: var(--border-color-medium, var(--border-color, #e3e8ef));
+    --wr-border-strong: var(
+        --border-color-high,
+        var(--border-strong, var(--border-color, #c7d2e3))
+    );
+    --wr-primary: var(--primary-color-high, var(--primary, #1565c0));
+    --wr-on-primary: var(--on-primary-color, var(--text-inverse, #fff));
+    --wr-success: var(--success-color-high, var(--success, #2e7d32));
+    --wr-danger: var(--error-color-high, var(--danger, #c62828));
+    --wr-warn: var(--warn-color-medium, var(--warning, #fb8c00));
+}
 .wr-statusbar {
     display: flex;
     gap: 1.5em;
@@ -30,13 +54,13 @@
 }
 .wr-topo-wrap {
     overflow: auto;
-    border: 1px solid var(--border-color-medium, #ddd);
+    border: 1px solid var(--wr-border);
     border-radius: 6px;
-    background-color: var(--background-color-high, #fff);
-    background-image: radial-gradient(#e6ebf0 1px, transparent 1px);
+    background-color: var(--wr-bg);
+    background-image: radial-gradient(var(--wr-border) 1px, transparent 1px);
     background-size: 22px 22px;
-    --wr-link: #90a4ae;
-    --wr-aplink: #546e7a;
+    --wr-link: var(--wr-muted);
+    --wr-aplink: var(--wr-primary);
 }
 .wr-topo-wrap svg {
     display: block;
@@ -55,17 +79,17 @@
 .wr-node .wr-label {
     font-size: 12.5px;
     font-weight: 600;
-    fill: #263238;
+    fill: var(--wr-text-strong);
     paint-order: stroke;
-    stroke: #fff;
+    stroke: var(--wr-bg);
     stroke-width: 3.5px;
     stroke-linejoin: round;
 }
 .wr-node .wr-sub {
     font-size: 10.5px;
-    fill: #90a4ae;
+    fill: var(--wr-muted);
     paint-order: stroke;
-    stroke: #fff;
+    stroke: var(--wr-bg);
     stroke-width: 3px;
     stroke-linejoin: round;
 }
@@ -137,12 +161,12 @@
         stroke 0.15s;
 }
 .wr-pencil:hover rect {
-    fill: #e3f2fd;
-    stroke: #1565c0;
+    fill: var(--wr-bg-soft);
+    stroke: var(--wr-primary);
 }
 .wr-pencil:hover line,
 .wr-pencil:hover path {
-    stroke: #1565c0;
+    stroke: var(--wr-primary);
 }
 .wr-topo-wrap.wr-flash {
     animation: wr-flash 0.9s ease-out;
@@ -159,65 +183,34 @@
     max-width: 9em;
     padding: 0.12em 0.3em;
 }
-.wr-topo-wrap.wr-theme-map {
-    --wr-link: #c3cad6;
-    --wr-aplink: #9aa5b5;
-    background-color: #f7f8fb;
-    background-image: radial-gradient(#dfe4ec 1px, transparent 1px);
-    background-size: 18px 18px;
-    border-color: #e3e7ef;
+.wr-topo-wrap.wr-theme-classic {
+    background-color: var(--wr-bg);
+    background-image: radial-gradient(var(--wr-border) 1px, transparent 1px);
+    background-size: 22px 22px;
+    border-color: var(--wr-border);
 }
-.wr-topo-wrap.wr-theme-dark {
-    --wr-link: #3d5a80;
-    --wr-aplink: #4b7fbf;
-    background-color: #0c1422;
-    background-image: radial-gradient(#1b2a41 1px, transparent 1px);
-    background-size: 20px 20px;
-    border-color: #1d2c44;
+.wr-topo-wrap.wr-theme-map {
+    background-color: var(--wr-bg);
+    background-image: radial-gradient(var(--wr-border) 1px, transparent 1px);
+    background-size: 18px 18px;
+    border-color: var(--wr-border);
 }
 .wr-topo-wrap.wr-theme-minimal {
-    --wr-link: #d9e0e9;
-    --wr-aplink: #bcc7d4;
     background-image: none;
-    background-color: #fff;
-    border-color: #e9edf2;
+    background-color: var(--wr-bg);
+    border-color: var(--wr-border);
 }
 .wr-theme-map .wr-node .wr-label {
-    fill: #1f2937;
+    fill: var(--wr-text-strong);
     font-weight: 700;
     stroke: none;
 }
 .wr-theme-map .wr-node .wr-sub {
-    fill: #98a2b3;
+    fill: var(--wr-muted);
     stroke: none;
 }
 .wr-theme-map .wr-node:hover .wr-label {
-    fill: #7a5cf0;
-}
-.wr-theme-dark .wr-node .wr-label {
-    fill: #e9f1fb;
-    stroke: #0c1422;
-}
-.wr-theme-dark .wr-node .wr-sub {
-    fill: #8aa3c2;
-    stroke: #0c1422;
-}
-.wr-theme-dark .wr-node:hover .wr-label {
-    fill: #7cc4ff;
-}
-.wr-theme-dark .wr-cl-card {
-    fill: #14233a;
-}
-.wr-theme-dark .wr-cl-card.wr-wired {
-    stroke: #33507c;
-}
-.wr-theme-dark .wr-pencil rect {
-    fill: #14233a;
-    stroke: #33507c;
-}
-.wr-theme-dark .wr-pencil line,
-.wr-theme-dark .wr-pencil path {
-    stroke: #8aa3c2;
+    fill: var(--wr-primary);
 }
 .wr-theme-minimal .wr-node .wr-label {
     font-weight: 600;
@@ -546,28 +539,6 @@ input.wr-switch-input:disabled {
 .wr-sched-state {
     font-size: 12.5px;
 }
-body.wr-dark .wr-sched,
-:root[data-darkmode='true'] .wr-sched {
-    border-top-color: #3a4657;
-}
-body.wr-dark .wr-wd-btn,
-:root[data-darkmode='true'] .wr-wd-btn {
-    background: #232b3a;
-    color: #9fb0c6;
-    border-color: #3a4657;
-}
-body.wr-dark .wr-sched-row input[type='time'],
-:root[data-darkmode='true'] .wr-sched-row input[type='time'] {
-    background: #1b2330;
-    color: #e5eaf3;
-    border-color: #3a4657;
-}
-body.wr-dark .wr-wd-btn.active,
-:root[data-darkmode='true'] .wr-wd-btn.active {
-    background: #2f6fd0;
-    color: #fff;
-    border-color: #2f6fd0;
-}
 .wr-check-info {
     color: #1565c0;
     margin: 0.3em 0;
@@ -767,11 +738,6 @@ body.wr-dark .wr-wd-btn.active,
     color: #555;
     margin: 0.9em 0 0.2em;
 }
-body.wr-dark .wr-statusbar,
-:root[data-darkmode='true'] .wr-statusbar {
-    background: #232b3a;
-    color: #9fb0c6;
-}
 .wr-dcard-grid {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
@@ -905,42 +871,6 @@ body.wr-dark .wr-statusbar,
     gap: 0.5em;
     flex-wrap: wrap;
 }
-body.wr-dark .wr-dcard,
-:root[data-darkmode='true'] .wr-dcard {
-    background: #1e2733;
-    border-color: #2c3a4d;
-}
-body.wr-dark .wr-dcard-off,
-:root[data-darkmode='true'] .wr-dcard-off {
-    background: #1a2230;
-}
-body.wr-dark .wr-dcard-val,
-:root[data-darkmode='true'] .wr-dcard-val {
-    color: #c3cedd;
-}
-body.wr-dark .wr-dcard-rows,
-body.wr-dark .wr-dcard-actions,
-:root[data-darkmode='true'] .wr-dcard-rows,
-:root[data-darkmode='true'] .wr-dcard-actions {
-    border-color: #2c3a4d;
-}
-body.wr-dark .wr-dcard-edit-btn,
-:root[data-darkmode='true'] .wr-dcard-edit-btn {
-    background: #243043;
-    color: #9fb0c6;
-    border-color: #37475c;
-}
-body.wr-dark .wr-dcard-edit-btn:hover,
-:root[data-darkmode='true'] .wr-dcard-edit-btn:hover {
-    background: #2a3a52;
-    color: #7fb0ff;
-    border-color: #4f73a8;
-}
-body.wr-dark .wr-dcard-edit,
-:root[data-darkmode='true'] .wr-dcard-edit {
-    background: #212c3d;
-    border-color: #2c3a4d;
-}
 .wr-dcard-pin {
     display: flex;
     align-items: center;
@@ -952,10 +882,6 @@ body.wr-dark .wr-dcard-edit,
     margin-top: 0.15em;
     font-size: 11.5px;
     color: #2f6fdd;
-}
-body.wr-dark .wr-dcard-pin-tag,
-:root[data-darkmode='true'] .wr-dcard-pin-tag {
-    color: #7fb0ff;
 }
 .wr-badge-cap,
 .wr-badge-on,
@@ -972,7 +898,7 @@ body.wr-dark .wr-dcard-pin-tag,
 }
 .wr-node:hover .wr-label,
 .wr-pencil:hover path {
-    fill: #1565c0;
+    fill: var(--wr-primary);
 }
 .wr-theme-map .wr-cl-card,
 .wr-theme-minimal .wr-cl-card {
@@ -1012,20 +938,6 @@ body.wr-dark .wr-dcard-pin-tag,
 .wr-apply-ok {
     color: #2e7d32;
 }
-body.wr-dark .wr-sched-row > label,
-:root[data-darkmode='true'] .wr-sched-row > label,
-body.wr-dark .wr-hint,
-body.wr-dark .wr-form-row .wr-hint,
-:root[data-darkmode='true'] .wr-hint,
-:root[data-darkmode='true'] .wr-form-row .wr-hint {
-    color: #8fa3bd;
-}
-body.wr-dark .wr-statusbar .wr-item b,
-:root[data-darkmode='true'] .wr-statusbar .wr-item b,
-body.wr-dark .wr-dcard-name,
-:root[data-darkmode='true'] .wr-dcard-name {
-    color: #e5eaf3;
-}
 .wr-dcard-title,
 .wr-dcard-input,
 .wr-dcard-pin-sel {
@@ -1052,29 +964,6 @@ body.wr-dark .wr-dcard-name,
         box-shadow: 0 0 0 14px rgba(21, 101, 192, 0);
     }
 }
-@media (prefers-color-scheme: dark) {
-    .wr-sched {
-        border-top-color: #3a4657;
-    }
-    .wr-sched-row > label {
-        color: #8fa3bd;
-    }
-    .wr-sched-row input[type='time'] {
-        background: #1b2330;
-        color: #e5eaf3;
-        border-color: #3a4657;
-    }
-    .wr-wd-btn {
-        background: #232b3a;
-        color: #9fb0c6;
-        border-color: #3a4657;
-    }
-    .wr-wd-btn.active {
-        background: #2f6fd0;
-        color: #fff;
-        border-color: #2f6fd0;
-    }
-}
 @keyframes wr-toast-in {
     from {
         opacity: 0;
@@ -1084,4 +973,225 @@ body.wr-dark .wr-dcard-name,
         opacity: 1;
         transform: translateX(0);
     }
+}
+
+/* ------------------------------------------------------------------
+ * Theme adaptation layer
+ *
+ * These rules map the custom components onto the tokens defined at the
+ * top of this file, so backgrounds, text, borders and status colours
+ * follow the active LuCI theme (including its dark mode) instead of a
+ * hard-coded palette.
+ * ------------------------------------------------------------------ */
+.wr-statusbar {
+    background: var(--wr-bg-soft);
+    color: var(--wr-text);
+}
+.wr-statusbar .wr-item b,
+.wr-dev-title,
+.wr-band-group h4,
+.wr-dcard-name {
+    color: var(--wr-text-strong);
+}
+.wr-dcard-val {
+    color: var(--wr-text);
+}
+.wr-hint,
+.wr-form-row .wr-hint,
+.wr-empty,
+.wr-legend,
+.wr-dev-info,
+.wr-dev-online .wr-cap,
+.wr-log-count,
+.wr-chart text,
+.wr-app-dur .wr-total,
+.wr-appctl-tip,
+.wr-cat,
+.wr-sched-row > label,
+.wr-dcard-key,
+.wr-donate-body p {
+    color: var(--wr-muted);
+}
+.wr-dev-edit,
+.wr-dcard-pin-tag {
+    color: var(--wr-primary);
+}
+.wr-muted,
+.wr-app-other .wr-app-name,
+.wr-chart text {
+    color: var(--wr-muted);
+}
+.wr-chart text {
+    fill: var(--wr-muted);
+}
+.wr-band-group {
+    border-top-color: var(--wr-border);
+}
+.wr-guest-row {
+    border-bottom-color: var(--wr-border);
+}
+.wr-ssid-group {
+    border-color: var(--wr-border);
+}
+.wr-dcard {
+    background: var(--wr-bg);
+    border-color: var(--wr-border);
+}
+.wr-dcard:hover {
+    border-color: var(--wr-border-strong);
+}
+.wr-dcard-off {
+    background: var(--wr-bg-low);
+}
+.wr-dcard-rows,
+.wr-dcard-actions {
+    border-color: var(--wr-border);
+}
+.wr-dcard-edit {
+    background: var(--wr-bg-soft);
+    border-color: var(--wr-border);
+}
+.wr-dcard-edit-btn {
+    background: var(--wr-bg);
+    border-color: var(--wr-border);
+    color: var(--wr-muted);
+}
+.wr-dcard-edit-btn:hover {
+    background: var(--wr-bg-soft);
+    border-color: var(--wr-border-strong);
+    color: var(--wr-primary);
+}
+.wr-dcard-editing {
+    border-color: var(--wr-primary);
+}
+.wr-tabs {
+    background: var(--wr-bg-soft);
+}
+.wr-tab {
+    color: var(--wr-muted);
+}
+.wr-tab.active {
+    background: var(--wr-bg);
+    color: var(--wr-text-strong);
+}
+.wr-kvr-on {
+    background: transparent;
+    color: var(--wr-success);
+    border-color: var(--wr-success);
+}
+.wr-kvr-off {
+    background: transparent;
+    color: var(--wr-danger);
+    border-color: var(--wr-danger);
+}
+.wr-dev-rates,
+.wr-dev-online,
+.wr-stats,
+.wr-appctl,
+.wr-sched {
+    border-top-color: var(--wr-border);
+}
+.wr-app-row {
+    border-bottom-color: var(--wr-border);
+}
+.wr-app-other {
+    border-top-color: var(--wr-border);
+}
+.wr-log-scroll {
+    border-color: var(--wr-border);
+}
+.wr-log-scroll .table-titles th {
+    background: var(--wr-bg-soft);
+    box-shadow: 0 1px 0 var(--wr-border);
+}
+.wr-sched-row input[type='time'] {
+    background: var(--wr-bg);
+    color: var(--wr-text);
+    border-color: var(--wr-border);
+}
+.wr-wd-btn {
+    background: var(--wr-bg-soft);
+    color: var(--wr-muted);
+    border-color: var(--wr-border);
+}
+.wr-wd-btn.active {
+    background: var(--wr-primary);
+    color: var(--wr-on-primary);
+    border-color: var(--wr-primary);
+}
+input.wr-switch-input {
+    background-color: var(--wr-border-strong) !important;
+}
+input.wr-switch-input:checked {
+    background-color: var(--wr-success) !important;
+}
+.wr-badge-cap,
+.wr-badge-on,
+.wr-toast-success {
+    background: var(--wr-success);
+}
+.wr-badge-sap,
+.wr-toast-info {
+    background: var(--wr-primary);
+}
+.wr-toast-warning {
+    background: var(--wr-warn);
+}
+.wr-toast-danger {
+    background: var(--wr-danger);
+}
+.wr-dev-up {
+    color: var(--wr-primary);
+}
+.wr-dev-down {
+    color: var(--wr-success);
+}
+.wr-apply-pending {
+    color: var(--wr-warn);
+}
+.wr-sched-state.on,
+.wr-check-ok,
+.wr-apply-ok {
+    color: var(--wr-success);
+}
+.wr-sched-state.off,
+.wr-check-fail,
+.wr-apply-fail {
+    color: var(--wr-danger);
+}
+
+/* Topology drawing follows the active theme in every skin. */
+.wr-legend span::before {
+    border-top-color: var(--wr-border-strong);
+}
+.wr-legend .wr-lg-wifi::before {
+    border-top-color: var(--wr-muted);
+}
+.wr-topo-wrap .wr-cl-card {
+    fill: var(--wr-bg);
+}
+.wr-topo-wrap .wr-cl-card.wr-wired {
+    stroke: var(--wr-border-strong);
+}
+.wr-topo-wrap .wr-pencil rect {
+    fill: var(--wr-bg);
+    stroke: var(--wr-border);
+}
+.wr-topo-wrap .wr-pencil line,
+.wr-topo-wrap .wr-pencil path {
+    stroke: var(--wr-muted);
+}
+.wr-topo-wrap .wr-pencil:hover rect {
+    fill: var(--wr-bg-soft);
+    stroke: var(--wr-primary);
+}
+.wr-topo-wrap .wr-pencil:hover line,
+.wr-topo-wrap .wr-pencil:hover path {
+    stroke: var(--wr-primary);
+}
+.wr-topo-wrap .wr-toggle line {
+    stroke: var(--wr-muted);
+}
+.wr-topo-wrap .wr-toggle circle {
+    fill: var(--wr-primary);
 }

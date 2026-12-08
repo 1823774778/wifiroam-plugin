@@ -10,22 +10,10 @@
 'require ui';
 'require poll';
 'require dom';
-'require rpc';
 'require wifiroam.common as wr';
-var callServiceList = rpc.declare({
-    object: 'service',
-    method: 'list',
-    params: ['name'],
-    expect: { '': {} },
-});
-var callRcList = rpc.declare({ object: 'rc', method: 'list', expect: { '': {} } });
-var callRcInit = rpc.declare({ object: 'rc', method: 'init', params: ['name', 'action'] });
-var REQUIRED_VERSION = 5;
 return view.extend({
     pre: undefined,
     st: null,
-    svc: null,
-    rclist: null,
     busy: false,
     actionBusy: false,
     load: function () {
@@ -652,195 +640,8 @@ return view.extend({
             ]),
         ]);
     },
-    // ---- Service (procd / rc) state ----
-    hydrate: function () {
-        var self = this;
-        return Promise.all([
-            callServiceList('wifiroam').catch(function () {
-                return null;
-            }),
-            callRcList().catch(function () {
-                return null;
-            }),
-        ])
-            .then(function (res) {
-                self.svc = res[0];
-                self.rclist = res[1];
-                var svc = document.getElementById('wr-svc');
-                if (svc) dom.content(svc, self.renderServicePanel());
-            })
-            .catch(function () {});
-    },
     isCap: function () {
         return !!(this.st && this.st.role === 'cap');
-    },
-    versionStale: function () {
-        var st = this.st;
-        return !!(st && st.role && st.version !== REQUIRED_VERSION);
-    },
-    svcRunning: function () {
-        var s = this.svc && this.svc.wifiroam;
-        var inst = (s && s.instances) || {};
-        for (var k in inst) if (inst[k] && inst[k].running) return true;
-        return false;
-    },
-    svcEnabled: function () {
-        var r = this.rclist && this.rclist.wifiroam;
-        return !!(r && r.enabled);
-    },
-    refreshService: function () {
-        var self = this;
-        return Promise.all([
-            callServiceList('wifiroam').catch(function () {
-                return null;
-            }),
-            callRcList().catch(function () {
-                return null;
-            }),
-        ]).then(function (res) {
-            self.svc = res[0];
-            self.rclist = res[1];
-            var box = document.getElementById('wr-svc');
-            if (box) dom.content(box, self.renderServicePanel());
-        });
-    },
-    serviceAction: function (action) {
-        var self = this;
-        var btn = this.svcBtns ? this.svcBtns[action] : null;
-        wr.setBusy(btn, true, _('Working...'));
-        return callRcInit('wifiroam', action)
-            .then(function (rc) {
-                if (rc) throw new Error(_('Command failed'));
-                if (action !== 'restart') return null;
-                return self.repairIfStale();
-            })
-            .then(function (repaired) {
-                if (repaired === true)
-                    wr.notify(
-                        'warning',
-                        _('The running version was outdated and has been repaired automatically.'),
-                    );
-                else if (repaired === false)
-                    wr.notify(
-                        'danger',
-                        _(
-                            'Version mismatch persists after repair. Please update the plugin packages.',
-                        ),
-                    );
-                else wr.notify('success', _('Service action applied') + ': ' + action);
-                return new Promise(function (resolve) {
-                    window.setTimeout(resolve, 1500);
-                }).then(function () {
-                    window.location.reload();
-                });
-            })
-            .catch(function (e) {
-                wr.notify(
-                    'danger',
-                    _('Service action failed') + ': ' + (e && e.message ? e.message : action),
-                );
-                wr.setBusy(btn, false);
-                return self.refreshService();
-            });
-    },
-    repairIfStale: function () {
-        function ready() {
-            return wr.safeCall('status').then(function (st) {
-                return !!(st && st.version === REQUIRED_VERSION);
-            });
-        }
-        return wr.pollUntil(ready, 1000, 12000).then(function (ok) {
-            if (ok) return null;
-            return callRcInit('wifiroam', 'stop')
-                .catch(function () {
-                    return null;
-                })
-                .then(function () {
-                    return new Promise(function (resolve) {
-                        window.setTimeout(resolve, 800);
-                    });
-                })
-                .then(function () {
-                    return callRcInit('wifiroam', 'start').catch(function () {
-                        return null;
-                    });
-                })
-                .then(function () {
-                    return wr.pollUntil(ready, 1000, 15000);
-                })
-                .then(function (ok2) {
-                    return !!ok2;
-                });
-        });
-    },
-    toggleAutostart: function (on) {
-        var self = this;
-        return callRcInit('wifiroam', on ? 'enable' : 'disable')
-            .then(function (rc) {
-                if (rc) throw new Error(_('Command failed'));
-                wr.notify(
-                    'info',
-                    on
-                        ? _('Service will start automatically on boot')
-                        : _('Service autostart disabled'),
-                );
-                return self.refreshService();
-            })
-            .catch(function () {
-                wr.notify('danger', _('Service action failed'));
-                return self.refreshService();
-            });
-    },
-    renderServicePanel: function () {
-        var self = this;
-        var running = this.svcRunning();
-        var enabled = this.svcEnabled();
-        var btns = {};
-        function actBtn(action, label, cls) {
-            var attrs = {
-                class: 'btn ' + cls,
-                click: function () {
-                    self.serviceAction(action);
-                },
-            };
-            if ((action === 'start' && running) || (action === 'stop' && !running))
-                attrs.disabled = 'disabled';
-            var b = E('button', attrs, label);
-            btns[action] = b;
-            return b;
-        }
-        this.svcBtns = btns;
-        var auto = E('input', { type: 'checkbox', class: 'wr-switch-input' });
-        auto.checked = enabled;
-        auto.addEventListener('change', function () {
-            self.toggleAutostart(auto.checked).then(function () {
-                if (!self.rclist) return;
-                auto.checked = self.svcEnabled();
-            });
-        });
-        return E('div', { class: 'cbi-section' }, [
-            E('h3', {}, _('Plugin Service')),
-            E('div', { class: 'wr-svc-row' }, [
-                E(
-                    'span',
-                    { class: 'wr-badge ' + (running ? 'wr-badge-on' : 'wr-badge-off') },
-                    running ? _('Running') : _('Stopped'),
-                ),
-                E(
-                    'span',
-                    { class: 'wr-hint' },
-                    _(
-                        'wifiroamd is the daemon that discovers APs and applies roaming configuration.',
-                    ),
-                ),
-            ]),
-            E('div', { class: 'wr-toolbar' }, [
-                actBtn('start', _('Start'), 'cbi-button-positive'),
-                actBtn('stop', _('Stop'), 'cbi-button-negative'),
-                actBtn('restart', _('Restart'), 'cbi-button-action'),
-                E('label', { class: 'wr-svc-auto' }, [auto, ' ', _('Start automatically on boot')]),
-            ]),
-        ]);
     },
     normMac: function (m) {
         return (m || '').toLowerCase().replace(/[^0-9a-f]/g, '');
@@ -1199,7 +1000,6 @@ return view.extend({
         this.guest = data[3] || {};
         this.disc = data[4];
         this.topo = data[5];
-        window.setTimeout(L.bind(this.hydrate, this), 0);
         poll.add(L.bind(this.refresh, this), 10);
         if (!this.st || !this.st.role) {
             return E('div', {}, [
@@ -1207,53 +1007,17 @@ return view.extend({
                 E('h2', {}, _('Network Management') + ' - ' + _('Wireless Settings')),
                 E(
                     'div',
-                    { id: 'wr-svc' },
-                    E('div', { class: 'wr-hint' }, _('Loading service status...')),
-                ),
-                E(
-                    'div',
                     { class: 'alert-message danger' },
-                    _('Cannot reach wifiroamd. Start the service above, then reload this page.'),
+                    _(
+                        'Cannot reach wifiroamd. Start the service on the Home page, then reload this page.',
+                    ),
                 ),
             ]);
         }
-        var verWarn = null;
-        if (this.versionStale())
-            verWarn = E(
-                'div',
-                { class: 'alert-message warning' },
-                _(
-                    'The running wifiroamd version does not match this LuCI app. Click Restart to repair automatically.',
-                ),
-            );
-        var advLink = E('div', { class: 'wr-toolbar' }, [
-            E(
-                'a',
-                {
-                    class: 'btn cbi-button cbi-button-action',
-                    href: L.url('admin/wifiroam/advanced'),
-                },
-                _('Advanced Settings'),
-            ),
-            E(
-                'div',
-                { class: 'wr-hint' },
-                _(
-                    'Pre-flight checks, member AP details, 802.11k/v/r seamless roaming and wireless backhaul are in Advanced Settings.',
-                ),
-            ),
-        ]);
         return E('div', { id: 'wr-set' }, [
             wr.css(),
             E('h2', {}, _('Network Management') + ' - ' + _('Wireless Settings')),
-            advLink,
             E('div', { id: 'wr-status' }, wr.statusBar(this.st || {})),
-            verWarn,
-            E(
-                'div',
-                { id: 'wr-svc' },
-                E('div', { class: 'wr-hint' }, _('Loading service status...')),
-            ),
             this.renderWifiPanel(),
             this.renderGuestPanel(),
             this.renderOffload(),

@@ -2,7 +2,7 @@
 
 面向 OpenWrt 的多 AP 无缝漫游组网插件，对标 TP-Link EasyMesh 的轻量实现。
 
-`wifiroam` 由两部分组成：后台守护进程 `wifiroamd`（ucode）负责 AP 发现、拓扑聚合、终端跟踪和 802.11k/v/r 配置下发；LuCI 应用 `luci-app-wifiroam` 提供网络拓扑、终端设备、无线设置和高级设置页面。多台刷入本插件的路由器可以自动发现并组网，由主 AP（CAP）统一管理所有子 AP（SAP）的漫游、Wi-Fi、访客网络和回程配置。
+`wifiroam` 由两部分组成：后台守护进程 `wifiroamd`（ucode）负责 AP 发现、拓扑聚合、终端跟踪和 802.11k/v/r 配置下发；LuCI 应用 `luci-app-wifiroam` 提供首页（插件服务）、网络拓扑、终端设备、无线设置和高级设置页面。多台刷入本插件的路由器可以自动发现并组网，由主 AP（CAP）统一管理所有子 AP（SAP）的漫游、Wi-Fi、访客网络和回程配置。
 
 ## 功能特性
 
@@ -55,7 +55,7 @@ flowchart LR
 ├── luci-app-wifiroam/              # LuCI 应用（全部平台无关）
 │   ├── Makefile
 │   ├── htdocs/luci-static/resources/
-│   │   ├── view/wifiroam/          # 拓扑 / 终端 / 无线设置 / 高级设置
+│   │   ├── view/wifiroam/          # 首页 / 拓扑 / 终端 / 无线设置 / 高级设置
 │   │   └── wifiroam/               # 公共 JS、OUI 库、设备/路由图片、样式
 │   ├── po/zh_Hans/                 # 简体中文翻译
 │   └── root/usr/share/             # LuCI 菜单与 rpcd ACL
@@ -129,11 +129,11 @@ make package/luci-app-wifiroam/compile V=s
 ## 安装与使用
 
 1. 安装 `ucode-mod-socket`、`wifiroam`、`luci-app-wifiroam`、`luci-i18n-wifiroam-zh-cn` 四个包，确保使用支持 802.11r 的 `wpad`（完整版，而非 `wpad-basic`）。
-2. 登录 LuCI，进入 **网络管理 → 无线设置**，将主路由设置为 **主路由（CAP）**。
-3. 其他设备刷入同一固件并接入同一 LAN，在 **高级设置 → 成员 AP** 中发现并配对；子 AP 亦可通过配对请求自动切换为 SAP。
-4. 在 **高级设置** 中选择需要启用漫游的 SSID，设置 FT 模式、FT over DS、802.11k/v 和 RSSI 引导阈值，保存并下发。
+2. 登录 LuCI，进入 **组网 → 网络管理 → 首页** 启动插件服务，再进入 **无线设置** 将主路由设置为 **主路由（CAP）**。
+3. 其他设备刷入同一固件并接入同一 LAN，在 **组网 → 网络管理 → 高级设置 → 成员 AP** 中发现并配对；子 AP 亦可通过配对请求自动切换为 SAP。
+4. 在 **组网 → 网络管理 → 高级设置** 中选择需要启用漫游的 SSID，设置 FT 模式、FT over DS、802.11k/v 和 RSSI 引导阈值，保存并下发。
 5. 在 **终端设备** 页查看设备历史、设置别名/分组/固定 AP、远程唤醒或配置定时断网。
-6. 在 **无线设置** 中统一修改主网络与访客网络，在 **拓扑** 页查看终端归属、信号和应用使用情况。
+6. 在 **组网 → 网络管理 → 无线设置** 中统一修改主网络与访客网络，在 **拓扑** 页查看终端归属、信号和应用使用情况。
 
 从 Release 下载对应目标平台的 `wifiroam-<目标>.zip`，解压后得到四个安装包，在解压目录执行：
 

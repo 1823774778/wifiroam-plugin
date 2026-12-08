@@ -32,7 +32,7 @@ var LAY = {
 };
 var THEMES = {
     classic: {
-        label: '经典',
+        label: 'Classic',
         ap: 'icon',
         client: 'card',
         linkTop: 86,
@@ -42,7 +42,7 @@ var THEMES = {
         capStroke: '#2e7d32',
     },
     map: {
-        label: '拓扑地图',
+        label: 'Map',
         ap: 'card',
         client: 'badge',
         linkTop: 52,
@@ -51,18 +51,8 @@ var THEMES = {
         apStroke: '#3f9e8a',
         capStroke: '#7a5cf0',
     },
-    dark: {
-        label: '深色',
-        ap: 'icon',
-        client: 'card',
-        linkTop: 86,
-        apG: ['#1b2c46', '#122036'],
-        capG: ['#133a2b', '#0f2b21'],
-        apStroke: '#4b7fbf',
-        capStroke: '#3fae8f',
-    },
     minimal: {
-        label: '极简',
+        label: 'Minimal',
         ap: 'icon',
         client: 'card',
         linkTop: 86,
@@ -72,7 +62,28 @@ var THEMES = {
         capStroke: '#9bd0b6',
     },
 };
-var THEME_IDS = ['classic', 'map', 'dark', 'minimal'];
+var THEME_IDS = ['classic', 'map', 'minimal'];
+function themeColor(names, fallback) {
+    var cs = window.getComputedStyle(document.documentElement);
+    for (var i = 0; i < names.length; i++) {
+        var value = cs.getPropertyValue(names[i]);
+        if (value && value.trim()) return value.trim();
+    }
+    return fallback;
+}
+function resolveTheme(id) {
+    var base = THEMES[id] || THEMES.map;
+    var bg = themeColor(['--wr-bg', '--background-color-high', '--surface-color'], '#fff');
+    var soft = themeColor(
+        ['--wr-bg-soft', '--background-color-medium', '--surface-muted'],
+        '#f5f5f5',
+    );
+    var th = {};
+    for (var key in base) th[key] = base[key];
+    th.apG = [bg, soft];
+    th.capG = [bg, soft];
+    return th;
+}
 var ROUTER_ART = [
     {
         name: 'Super Gateway S20P',
@@ -1269,7 +1280,7 @@ return view.extend({
         var lay = this.layout();
         var pos = lay.pos;
         var self = this;
-        var th = THEMES[this.themeId] || THEMES.map;
+        var th = resolveTheme(this.themeId);
         THEME_IDS.forEach(function (id) {
             box.classList.toggle('wr-theme-' + id, THEMES[self.themeId] && id === self.themeId);
         });
@@ -1686,7 +1697,7 @@ return view.extend({
             this._logTypeSig = types.join('|');
             dom.content(
                 sel,
-                [E('option', { value: '' }, '全部类型')].concat(
+                [E('option', { value: '' }, _('All types'))].concat(
                     types.map(function (t) {
                         return E('option', { value: t }, t);
                     }),
@@ -1735,7 +1746,7 @@ return view.extend({
                     E(
                         'td',
                         { colspan: 5 },
-                        (this.logs || []).length ? '没有匹配过滤条件的事件' : _('No events yet'),
+                        (this.logs || []).length ? _('No events match the filter') : _('No events yet'),
                     ),
                 ),
             ];
@@ -1745,7 +1756,7 @@ return view.extend({
                 E(
                     'div',
                     { class: 'wr-log-count' },
-                    '匹配 ' + list.length + ' / 共 ' + (this.logs || []).length + ' 条',
+                    _('Matched %d of %d').format(list.length, (this.logs || []).length),
                 ),
                 E(
                     'table',
@@ -1836,10 +1847,16 @@ return view.extend({
     openDonate: function () {
         var self = this;
         this.modalOpen = true;
-        ui.showModal('用得爽，打个赏', [
+        ui.showModal(_('Enjoying it? Buy me a coffee'), [
             E('div', { class: 'wr-donate-body' }, [
                 E('img', { src: L.resource('wifiroam/donate-qr.png'), alt: 'donate qr' }),
-                E('p', {}, '感谢您的认可，打赏用户有任何需求可发送至邮箱 475662846@qq.com'),
+                E(
+                    'p',
+                    {},
+                    _(
+                        'Thank you for your support. For requests, email 475662846@qq.com',
+                    ),
+                ),
             ]),
             E('div', { class: 'right' }, [
                 E(
@@ -1851,7 +1868,7 @@ return view.extend({
                             ui.hideModal();
                         },
                     },
-                    '关闭',
+                    _('Close'),
                 ),
             ]),
         ]);
@@ -2538,6 +2555,26 @@ return view.extend({
                 self._ratesRedraw = null;
             });
     },
+    // Redraw the topology when the LuCI theme (or its dark mode) changes.
+    watchTheme: function () {
+        if (this._themeWatch) return;
+        var self = this;
+        this._themeWatch = new MutationObserver(function () {
+            if (!self.modalOpen) self.redraw();
+        });
+        this._themeWatch.observe(document.documentElement, {
+            attributes: true,
+            attributeFilter: ['data-darkmode', 'data-theme', 'data-argon-mode'],
+        });
+        if (window.matchMedia) {
+            var mq = window.matchMedia('(prefers-color-scheme: dark)');
+            var onChange = function () {
+                if (!self.modalOpen) self.redraw();
+            };
+            if (mq.addEventListener) mq.addEventListener('change', onChange);
+            else if (mq.addListener) mq.addListener(onChange);
+        }
+    },
     // ---- Page entry point ----
     render: function (data) {
         this.topo = data[0];
@@ -2552,6 +2589,7 @@ return view.extend({
             } catch (e) {}
             this.themeId = THEMES[saved] ? saved : 'map';
         }
+        this.watchTheme();
         poll.add(L.bind(this.fetch, this), 15);
         var hint = null;
         if (!this.topo)
@@ -2614,7 +2652,7 @@ return view.extend({
                 E(
                     'a',
                     { class: 'wr-donate-btn', click: L.bind(this.openDonate, this) },
-                    '用得爽，打个赏',
+                    _('Enjoying it? Buy me a coffee'),
                 ),
             ]),
             E('div', { id: 'wr-status' }, wr.statusBar(this.status || {})),
@@ -2637,7 +2675,7 @@ return view.extend({
                     _('Updated') + ' ' + wr.fmtTime(Math.floor(Date.now() / 1000)),
                 ),
                 E('label', { class: 'wr-theme-pick' }, [
-                    E('span', { class: 'wr-hint' }, _('主题')),
+                    E('span', { class: 'wr-hint' }, _('Theme')),
                     themeSel(this),
                 ]),
             ]),
@@ -2662,13 +2700,13 @@ return view.extend({
                                 this.renderLog();
                             }, this),
                         },
-                        [E('option', { value: '' }, '全部类型')],
+                        [E('option', { value: '' }, _('All types'))],
                     ),
                     E('input', {
                         type: 'text',
                         id: 'wr-flt-name',
                         class: 'cbi-input-text',
-                        placeholder: '设备名称',
+                        placeholder: _('Device name'),
                         input: L.bind(function (ev) {
                             this.logFilter.name = ev.target.value;
                             this.renderLog();
@@ -2678,7 +2716,7 @@ return view.extend({
                         type: 'text',
                         id: 'wr-flt-mac',
                         class: 'cbi-input-text',
-                        placeholder: 'MAC 地址',
+                        placeholder: _('MAC address'),
                         input: L.bind(function (ev) {
                             this.logFilter.mac = ev.target.value;
                             this.renderLog();
@@ -2688,13 +2726,13 @@ return view.extend({
                         type: 'text',
                         id: 'wr-flt-info',
                         class: 'cbi-input-text',
-                        placeholder: '详情关键词',
+                        placeholder: _('Detail keyword'),
                         input: L.bind(function (ev) {
                             this.logFilter.info = ev.target.value;
                             this.renderLog();
                         }, this),
                     }),
-                    E('button', { class: 'btn', click: L.bind(this.clearLogFilter, this) }, '清空'),
+                    E('button', { class: 'btn', click: L.bind(this.clearLogFilter, this) }, _('Clear')),
                 ]),
                 E('div', { id: 'wr-log', class: 'wr-log-scroll' }),
             ]),

@@ -9,43 +9,37 @@
 'require baseclass';
 'require rpc';
 'require ui';
+
+/*
+ * LuCI's dom.append() converts null/undefined entries of a children array
+ * into the literal text nodes "null"/"undefined". Filter them out before
+ * handing the array to the original implementation.
+ */
+(function () {
+    if (typeof L === 'undefined' || !L.dom || typeof L.dom.append !== 'function') return;
+    if (L.dom.append._wrNullSafe) return;
+    var append = L.dom.append;
+    var wrapped = function (node, children) {
+        if (Array.isArray(children))
+            children = children.filter(function (child) {
+                return child !== null && child !== undefined;
+            });
+        return append.call(this, node, children);
+    };
+    wrapped._wrNullSafe = true;
+    try {
+        L.dom.append = wrapped;
+    } catch (e) {}
+})();
+
 return baseclass.extend({
     css: function () {
-        this.watchDark();
         return E('link', {
             rel: 'stylesheet',
             href: L.resource('wifiroam/wifiroam.css') + '?v=' + this.CSS_VER,
         });
     },
-    CSS_VER: '20261115e',
-    isDark: function () {
-        var de = document.documentElement;
-        var dm = de.getAttribute('data-darkmode');
-        if (dm === 'true') return true;
-        if (dm === 'false') return false;
-        var t = de.getAttribute('data-theme');
-        if (t === 'dark') return true;
-        if (t === 'light') return false;
-        return !!(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
-    },
-    watchDark: function () {
-        if (this._darkWatch) return;
-        this._darkWatch = true;
-        var self = this;
-        var apply = function () {
-            if (document.body) document.body.classList.toggle('wr-dark', self.isDark());
-        };
-        apply();
-        new MutationObserver(apply).observe(document.documentElement, {
-            attributes: true,
-            attributeFilter: ['data-darkmode', 'data-theme'],
-        });
-        if (window.matchMedia) {
-            var mq = window.matchMedia('(prefers-color-scheme: dark)');
-            if (mq.addEventListener) mq.addEventListener('change', apply);
-            else if (mq.addListener) mq.addListener(apply);
-        }
-    },
+    CSS_VER: '20261208a',
     // ubus: every daemon call goes through here (object 'wifiroam').
     call: function (method, args) {
         args = args || {};
@@ -127,7 +121,7 @@ return baseclass.extend({
         var cls = { ok: 'wr-apply-ok', fail: 'wr-apply-fail', pending: 'wr-apply-pending' }[kind];
         return E('span', { class: cls || '' }, text);
     },
-    WD_SHORT: ['一', '二', '三', '四', '五', '六', '日'],
+    WD_SHORT: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'],
     weekdayText: function (days) {
         days = days || [];
         if (days.length === 7) return _('Every day');
@@ -142,7 +136,7 @@ return baseclass.extend({
         if (key === '6,7') return _('Weekend');
         return days
             .map(function (d) {
-                return this.WD_SHORT[d - 1] || d;
+                return this.WD_SHORT[d - 1] ? _(this.WD_SHORT[d - 1]) : d;
             }, this)
             .join(' ');
     },
@@ -164,7 +158,7 @@ return baseclass.extend({
                         btn.classList.toggle('active', k < 0);
                     },
                 },
-                lbl,
+                _(lbl),
             );
             el.appendChild(btn);
         });
@@ -353,11 +347,11 @@ return baseclass.extend({
         if (sec == null || sec === '') return '-';
         sec = Math.floor(+sec);
         if (isNaN(sec) || sec <= 0) return '-';
-        if (sec < 60) return sec + '秒';
+        if (sec < 60) return sec + 's';
         var h = Math.floor(sec / 3600),
             m = Math.floor((sec % 3600) / 60);
-        if (h > 0) return h + '小时' + m + '分';
-        return m + '分';
+        if (h > 0) return h + 'h ' + m + 'm';
+        return m + 'm';
     },
     fmtBytes: function (b) {
         b = Math.floor(+b || 0);

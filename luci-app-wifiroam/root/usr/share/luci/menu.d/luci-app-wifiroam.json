@@ -1,10 +1,10 @@
 {
-  "admin/wifiroam": {
-    "title": "Network Management",
-    "order": 15,
+  "admin/mesh": {
+    "title": "Mesh",
+    "order": 45,
     "action": {
       "type": "firstchild",
-      "preferred": "topology",
+      "preferred": "management",
       "recurse": true
     },
     "depends": {
@@ -13,9 +13,36 @@
       ]
     }
   },
-  "admin/wifiroam/topology": {
-    "title": "Network Topology",
+  "admin/mesh/management": {
+    "title": "Network Management",
     "order": 10,
+    "action": {
+      "type": "firstchild",
+      "preferred": "home",
+      "recurse": true
+    },
+    "depends": {
+      "acl": [
+        "luci-app-wifiroam"
+      ]
+    }
+  },
+  "admin/mesh/management/home": {
+    "title": "Home",
+    "order": 10,
+    "action": {
+      "type": "view",
+      "path": "wifiroam/home"
+    },
+    "depends": {
+      "acl": [
+        "luci-app-wifiroam"
+      ]
+    }
+  },
+  "admin/mesh/management/topology": {
+    "title": "Network Topology",
+    "order": 20,
     "action": {
       "type": "view",
       "path": "wifiroam/topology"
@@ -26,9 +53,9 @@
       ]
     }
   },
-  "admin/wifiroam/clients": {
+  "admin/mesh/management/clients": {
     "title": "Clients",
-    "order": 20,
+    "order": 30,
     "action": {
       "type": "view",
       "path": "wifiroam/clients"
@@ -39,9 +66,9 @@
       ]
     }
   },
-  "admin/wifiroam/settings": {
+  "admin/mesh/management/settings": {
     "title": "Wireless Settings",
-    "order": 30,
+    "order": 40,
     "action": {
       "type": "view",
       "path": "wifiroam/settings"
@@ -52,8 +79,9 @@
       ]
     }
   },
-  "admin/wifiroam/advanced": {
-    "order": 40,
+  "admin/mesh/management/advanced": {
+    "title": "Advanced Settings",
+    "order": 50,
     "action": {
       "type": "view",
       "path": "wifiroam/advanced"

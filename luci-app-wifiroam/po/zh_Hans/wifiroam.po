@@ -1069,3 +1069,83 @@ msgstr "超时"
 
 msgid "waiting for the device to join..."
 msgstr "正在等待设备加入..."
+
+msgid "Mesh"
+msgstr "组网"
+
+msgid "Home"
+msgstr "首页"
+
+msgid "Theme"
+msgstr "主题"
+
+msgid "Classic"
+msgstr "经典"
+
+msgid "Map"
+msgstr "拓扑地图"
+
+msgid "Dark"
+msgstr "深色"
+
+msgid "Minimal"
+msgstr "极简"
+
+msgid "All types"
+msgstr "全部类型"
+
+msgid "No events match the filter"
+msgstr "没有匹配过滤条件的事件"
+
+msgid "Matched %d of %d"
+msgstr "匹配 %d / 共 %d 条"
+
+msgid "Device name"
+msgstr "设备名称"
+
+msgid "MAC address"
+msgstr "MAC 地址"
+
+msgid "Detail keyword"
+msgstr "详情关键词"
+
+msgid "Clear"
+msgstr "清空"
+
+msgid "Enjoying it? Buy me a coffee"
+msgstr "用得爽，打个赏"
+
+msgid "Thank you for your support. For requests, email 475662846@qq.com"
+msgstr "感谢您的认可，打赏用户有任何需求可发送至邮箱 475662846@qq.com"
+
+msgid "Cannot reach wifiroamd. Start the service on the Home page, then reload this page."
+msgstr "无法连接 wifiroamd，请先在首页启动服务，然后刷新本页。"
+
+msgid "Mon"
+msgstr "一"
+
+msgid "Tue"
+msgstr "二"
+
+msgid "Wed"
+msgstr "三"
+
+msgid "Thu"
+msgstr "四"
+
+msgid "Fri"
+msgstr "五"
+
+msgid "Sat"
+msgstr "六"
+
+msgid "Sun"
+msgstr "日"
+
+msgid "Device did not join in time. Make sure it is powered on and connected to the same LAN."
+msgstr "设备未在时限内加入，请确认设备已开机并连接到同一 LAN。"
+
+msgid "Auto"
+msgstr "跟随主题"
+
+
