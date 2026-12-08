@@ -203,14 +203,13 @@ jobs:
               'opkg install ucode-mod-socket_*.ipk wifiroam_*.ipk luci-app-wifiroam_*.ipk luci-i18n-wifiroam-zh-cn_*.ipk' \
               > bundle/readme.txt
           fi
-          (cd bundle && zip -q "../dist/wifiroam-$PKG_ID.zip" ./*)
-          ls -l dist
+          ls -l bundle
 
       - name: Upload packages
         uses: actions/upload-artifact@v4
         with:
           name: wifiroam-${{ matrix.id }}
-          path: dist/*
+          path: bundle/*
           if-no-files-found: error
 
   release:
@@ -223,10 +222,19 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           path: dist
-          merge-multiple: true
+
+      - name: Bundle release zips
+        run: |
+          set -e
+          for d in dist/wifiroam-*; do
+            [ -d "$d" ] || continue
+            name="${d##*/}"
+            (cd "$d" && zip -q -r "../$name.zip" ./*)
+          done
+          ls -l dist/*.zip
 
       - name: Create release
         uses: softprops/action-gh-release@v2
         with:
-          files: dist/wifiroam-*.zip
+          files: dist/*.zip
           generate_release_notes: true
