@@ -1002,9 +1002,8 @@ return view.extend({
         this.topo = data[5];
         poll.add(L.bind(this.refresh, this), 10);
         if (!this.st || !this.st.role) {
-            return E('div', {}, [
+            return E('div', { class: 'wr-page' }, [
                 wr.css(),
-                E('h2', {}, _('Network Management') + ' - ' + _('Wireless Settings')),
                 E(
                     'div',
                     { class: 'alert-message danger' },
@@ -1014,9 +1013,8 @@ return view.extend({
                 ),
             ]);
         }
-        return E('div', { id: 'wr-set' }, [
+        return E('div', { id: 'wr-set', class: 'wr-page' }, [
             wr.css(),
-            E('h2', {}, _('Network Management') + ' - ' + _('Wireless Settings')),
             E('div', { id: 'wr-status' }, wr.statusBar(this.st || {})),
             this.renderWifiPanel(),
             this.renderGuestPanel(),

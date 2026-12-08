@@ -53,6 +53,7 @@ var THEMES = {
     },
     minimal: {
         label: 'Minimal',
+        minimal: true,
         ap: 'icon',
         client: 'card',
         linkTop: 86,
@@ -664,6 +665,57 @@ return view.extend({
         var isCap = a.role === 'cap';
         var accent = color || (isCap ? '#2e7d32' : '#1565c0');
         this.routerArt(g, p.x, p.y + 2, 0.92, a, isCap, accent, true);
+    },
+    minimalApIcon: function (g, p, a, color) {
+        var isCap = a.role === 'cap';
+        var accent = color || (isCap ? '#2e7d32' : '#1565c0');
+        var art = svg('g', { class: 'wr-ap-art wr-ap-minimal' });
+        art.appendChild(svg('title', {}, a.model || (isCap ? 'CAP' : 'AP')));
+        art.appendChild(
+            svg('rect', {
+                class: 'wr-min-body',
+                x: p.x - 17,
+                y: p.y - 6,
+                width: 34,
+                height: 13,
+                rx: 4,
+            }),
+        );
+        [-11, -5, 5, 11].forEach(function (dx) {
+            art.appendChild(
+                svg('line', {
+                    class: 'wr-min-antenna',
+                    x1: p.x + dx,
+                    y1: p.y - 6,
+                    x2: p.x + dx * 1.25,
+                    y2: p.y - 15,
+                }),
+            );
+        });
+        art.appendChild(
+            svg('circle', { class: 'wr-min-dot', cx: p.x + 10, cy: p.y + 0.5, r: 1.6 }),
+        );
+        art.appendChild(
+            svg('circle', {
+                class: 'wr-min-badge' + (isCap ? ' wr-min-cap' : ''),
+                cx: p.x - 18,
+                cy: p.y - 9,
+                r: 7,
+                fill: accent,
+            }),
+        );
+        art.appendChild(
+            svg(
+                'text',
+                {
+                    class: 'wr-min-badge-text',
+                    x: p.x - 18,
+                    y: p.y - 6,
+                },
+                isCap ? 'C' : 'S',
+            ),
+        );
+        g.appendChild(art);
     },
     glyph: function (g, x, y, kind) {
         var box = { fill: '#eceff1', stroke: '#546e7a', 'stroke-width': 1.6 };
@@ -1541,6 +1593,12 @@ return view.extend({
                 if (a.ip) label(g, p.x, p.y + 26, a.ip, 'wr-sub', w - 26);
                 self.pencilButton(g, p.x + w / 2 - 13, p.y - h / 2 + 13, a);
                 if (kids > 0) self.toggleButton(g, p.x + w / 2 - 13, p.y + h / 2 - 13, a.id, kids);
+            } else if (th.minimal) {
+                self.minimalApIcon(g, p, a, accent);
+                label(g, p.x, p.y + 34, a.name || a.mac || a.id, 'wr-label', 168);
+                if (a.ip) label(g, p.x, p.y + 48, a.ip, 'wr-sub', 168);
+                self.pencilButton(g, p.x + 24, p.y - 24, a);
+                if (kids > 0) self.toggleButton(g, p.x, p.y + 64, a.id, kids);
             } else {
                 self.apIcon(g, p, a, accent);
                 label(g, p.x, p.y + 44, a.name || a.mac || a.id, 'wr-label', 168);
@@ -1819,7 +1877,7 @@ return view.extend({
                             } else {
                                 wr.notify(
                                     'danger',
-                                    _('Failed') + ': ' + ((res && res.error) || 'unknown'),
+                                    _('Failed') + ': ' + ((res && res.error) || _('unknown')),
                                 );
                             }
                         })
@@ -1838,40 +1896,6 @@ return view.extend({
             input.focus();
             input.select();
         }, 50);
-        var dlg = document.querySelector('.modal');
-        if (dlg)
-            dlg.addEventListener('hide', function () {
-                self.modalOpen = false;
-            });
-    },
-    openDonate: function () {
-        var self = this;
-        this.modalOpen = true;
-        ui.showModal(_('Enjoying it? Buy me a coffee'), [
-            E('div', { class: 'wr-donate-body' }, [
-                E('img', { src: L.resource('wifiroam/donate-qr.png'), alt: 'donate qr' }),
-                E(
-                    'p',
-                    {},
-                    _(
-                        'Thank you for your support. For requests, email 475662846@qq.com',
-                    ),
-                ),
-            ]),
-            E('div', { class: 'right' }, [
-                E(
-                    'button',
-                    {
-                        class: 'btn',
-                        click: function () {
-                            self.modalOpen = false;
-                            ui.hideModal();
-                        },
-                    },
-                    _('Close'),
-                ),
-            ]),
-        ]);
         var dlg = document.querySelector('.modal');
         if (dlg)
             dlg.addEventListener('hide', function () {
@@ -2072,7 +2096,7 @@ return view.extend({
                                 else
                                     wr.notify(
                                         'danger',
-                                        _('Failed') + ': ' + ((res && res.error) || 'unknown'),
+                                        _('Failed') + ': ' + ((res && res.error) || _('unknown')),
                                     );
                                 return finish();
                             })
@@ -2137,7 +2161,7 @@ return view.extend({
                                     else
                                         wr.notify(
                                             'danger',
-                                            _('Failed') + ': ' + ((res && res.error) || 'unknown'),
+                                            _('Failed') + ': ' + ((res && res.error) || _('unknown')),
                                         );
                                     return finish();
                                 })
@@ -2295,7 +2319,7 @@ return view.extend({
                         else
                             wr.notify(
                                 'danger',
-                                _('Failed') + ': ' + ((res && res.error) || 'unknown'),
+                                _('Failed') + ': ' + ((res && res.error) || _('unknown')),
                             );
                         return refresh();
                     })
@@ -2318,7 +2342,7 @@ return view.extend({
                     wr.setBusy(btn, false);
                     if (res && res.ok) wr.notify('success', _('Saved'));
                     else
-                        wr.notify('danger', _('Failed') + ': ' + ((res && res.error) || 'unknown'));
+                        wr.notify('danger', _('Failed') + ': ' + ((res && res.error) || _('unknown')));
                     return refresh();
                 })
                 .catch(function () {
@@ -2431,7 +2455,7 @@ return view.extend({
                                     } else {
                                         wr.notify(
                                             'danger',
-                                            _('Failed') + ': ' + ((res && res.error) || 'unknown'),
+                                            _('Failed') + ': ' + ((res && res.error) || _('unknown')),
                                         );
                                     }
                                 })
@@ -2444,8 +2468,8 @@ return view.extend({
                 ),
             ]);
             var infoLines = [
-                E('div', {}, 'IPv4: ' + (n.ip || '-')),
-                E('div', {}, 'MAC: ' + (n.mac || '-').toUpperCase()),
+                E('div', {}, _('IPv4') + ': ' + (n.ip || '-')),
+                E('div', {}, _('MAC') + ': ' + (n.mac || '-').toUpperCase()),
                 E(
                     'div',
                     {},
@@ -2488,7 +2512,7 @@ return view.extend({
                                                         'danger',
                                                         _('Failed') +
                                                             ': ' +
-                                                            ((res && res.error) || 'unknown'),
+                                                            ((res && res.error) || _('unknown')),
                                                     );
                                             })
                                             .catch(function () {
@@ -2591,6 +2615,9 @@ return view.extend({
         }
         this.watchTheme();
         poll.add(L.bind(this.fetch, this), 15);
+        /* Draw the already-loaded data immediately instead of waiting for the
+         * first poll tick. */
+        window.setTimeout(L.bind(this.redraw, this), 0);
         var hint = null;
         if (!this.topo)
             hint = E(
@@ -2645,16 +2672,8 @@ return view.extend({
             sel.value = vm.themeId;
             return sel;
         }
-        return E('div', {}, [
+        return E('div', { class: 'wr-page', id: 'wr-topo-page' }, [
             wr.css(),
-            E('h2', {}, [
-                _('Network Management') + ' - ' + _('Network Topology'),
-                E(
-                    'a',
-                    { class: 'wr-donate-btn', click: L.bind(this.openDonate, this) },
-                    _('Enjoying it? Buy me a coffee'),
-                ),
-            ]),
             E('div', { id: 'wr-status' }, wr.statusBar(this.status || {})),
             hint,
             failed,

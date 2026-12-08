@@ -1148,4 +1148,39 @@ msgstr "设备未在时限内加入，请确认设备已开机并连接到同一
 msgid "Auto"
 msgstr "跟随主题"
 
+msgid "IPv4"
+msgstr "IPv4 地址"
+
+msgid "Plugin Information"
+msgstr "插件信息"
+
+msgid "Service Status"
+msgstr "服务状态"
+
+msgid "Start on Boot"
+msgstr "开机自启"
+
+msgid "Started At"
+msgstr "启动时间"
+
+msgid "Running For"
+msgstr "运行时长"
+
+msgid "Daemon Version"
+msgstr "守护进程版本"
+
+msgid "%ds"
+msgstr "%d秒"
+
+msgid "%dm"
+msgstr "%d分"
+
+msgid "%dd %dh"
+msgstr "%d天 %d小时"
+
+msgid "%dh %dm"
+msgstr "%d小时 %d分"
+
+
+
 

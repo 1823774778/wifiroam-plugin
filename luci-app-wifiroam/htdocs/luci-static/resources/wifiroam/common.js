@@ -39,7 +39,7 @@ return baseclass.extend({
             href: L.resource('wifiroam/wifiroam.css') + '?v=' + this.CSS_VER,
         });
     },
-    CSS_VER: '20261208a',
+    CSS_VER: '20261208b',
     // ubus: every daemon call goes through here (object 'wifiroam').
     call: function (method, args) {
         args = args || {};
@@ -347,11 +347,11 @@ return baseclass.extend({
         if (sec == null || sec === '') return '-';
         sec = Math.floor(+sec);
         if (isNaN(sec) || sec <= 0) return '-';
-        if (sec < 60) return sec + 's';
+        if (sec < 60) return _('%ds').format(sec);
         var h = Math.floor(sec / 3600),
             m = Math.floor((sec % 3600) / 60);
-        if (h > 0) return h + 'h ' + m + 'm';
-        return m + 'm';
+        if (h > 0) return _('%dh %dm').format(h, m);
+        return _('%dm').format(m);
     },
     fmtBytes: function (b) {
         b = Math.floor(+b || 0);
@@ -367,17 +367,17 @@ return baseclass.extend({
         var d = Math.floor(sec / 86400),
             h = Math.floor((sec % 86400) / 3600),
             m = Math.floor((sec % 3600) / 60);
-        if (d > 0) return d + 'd ' + h + 'h';
-        if (h > 0) return h + 'h ' + m + 'm';
-        return m + 'm';
+        if (d > 0) return _('%dd %dh').format(d, h);
+        if (h > 0) return _('%dh %dm').format(h, m);
+        return _('%dm').format(m);
     },
     fmtAge: function (ts) {
         if (!ts) return '-';
         var s = Math.floor(Date.now() / 1000) - +ts;
         if (s < 0) s = 0;
-        if (s < 60) return s + 's';
-        if (s < 3600) return Math.floor(s / 60) + 'm';
-        return Math.floor(s / 3600) + 'h';
+        if (s < 60) return _('%ds').format(s);
+        if (s < 3600) return _('%dm').format(Math.floor(s / 60));
+        return _('%dh').format(Math.floor(s / 3600));
     },
     rssiClass: function (rssi) {
         if (rssi == null) return '';
@@ -388,10 +388,14 @@ return baseclass.extend({
     rssiText: function (rssi) {
         return rssi != null ? rssi + ' dBm' : '-';
     },
+    roleText: function (role) {
+        return (
+            { cap: _('Main AP'), sap: _('Sub AP'), unconfigured: _('Unconfigured') }[role] ||
+            _('Unconfigured')
+        );
+    },
     roleBadge: function (role) {
-        var label =
-            { cap: _('Main AP'), sap: _('Sub AP'), unconfigured: _('Unconfigured') }[role] || role;
-        return E('span', { class: 'wr-badge wr-badge-' + role }, label);
+        return E('span', { class: 'wr-badge wr-badge-' + role }, this.roleText(role));
     },
     connText: function (conn) {
         if (!conn) return '-';

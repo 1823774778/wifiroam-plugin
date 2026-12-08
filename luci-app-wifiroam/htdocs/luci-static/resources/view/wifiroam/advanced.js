@@ -637,9 +637,8 @@ return view.extend({
         var isCap = this.st.role === 'cap';
         window.setTimeout(L.bind(this.hydrate, this), 0);
         if (!this.cfg) {
-            return E('div', {}, [
+            return E('div', { class: 'wr-page' }, [
                 wr.css(),
-                E('h2', {}, _('Advanced Settings')),
                 E(
                     'div',
                     { class: 'alert-message danger' },
@@ -658,7 +657,7 @@ return view.extend({
                 'div',
                 { class: 'alert-message warning' },
                 _('Roaming can only be configured on the main AP (CAP). This device has role: ') +
-                    (this.st.role || '-'),
+                    wr.roleText(this.st.role),
             );
         var enableCb = E('input', { type: 'checkbox', class: 'wr-switch-input' });
         enableCb.checked = !!roam.enabled;
@@ -826,9 +825,8 @@ return view.extend({
         };
         if (!isCap) wr.setFormDisabled(form, true);
         poll.add(L.bind(this.pollStatus, this), 15);
-        return E('div', { id: 'wr-adv' }, [
+        return E('div', { id: 'wr-adv', class: 'wr-page' }, [
             wr.css(),
-            E('h2', {}, _('Advanced Settings')),
             E('div', { id: 'wr-status' }, wr.statusBar(this.st || {})),
             notice,
             E('div', { id: 'wr-pre' }, this.renderChecklist()),

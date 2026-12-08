@@ -45,6 +45,18 @@ return view.extend({
         var r = this.rclist && this.rclist.wifiroam;
         return !!(r && r.enabled);
     },
+    svcInstance: function () {
+        var s = this.svc && this.svc.wifiroam;
+        var inst = (s && s.instances) || {};
+        for (var k in inst) if (inst[k] && inst[k].running) return inst[k];
+        return null;
+    },
+    actionText: function (action) {
+        return (
+            { start: _('Start'), stop: _('Stop'), restart: _('Restart') }[action] ||
+            _('Service action applied')
+        );
+    },
     refreshService: function () {
         var self = this;
         return Promise.all([
@@ -59,19 +71,35 @@ return view.extend({
             self.rclist = res[1];
             var box = document.getElementById('wr-svc');
             if (box) dom.content(box, self.renderServicePanel());
+            var info = document.getElementById('wr-info');
+            if (info) dom.content(info, self.renderInfoPanel());
         });
     },
     refreshStatus: function () {
         var self = this;
-        return wr.safeCall('status').then(function (st) {
-            if (!st) return;
-            self.st = st;
-            var sb = document.getElementById('wr-status');
-            if (sb) dom.content(sb, wr.statusBar(st));
+        return Promise.all([
+            wr.safeCall('status'),
+            callServiceList('wifiroam').catch(function () {
+                return null;
+            }),
+            callRcList().catch(function () {
+                return null;
+            }),
+        ]).then(function (res) {
+            if (res[0]) {
+                self.st = res[0];
+                var sb = document.getElementById('wr-status');
+                if (sb) dom.content(sb, wr.statusBar(self.st));
+            }
+            if (res[1]) self.svc = res[1];
+            if (res[2]) self.rclist = res[2];
+            var info = document.getElementById('wr-info');
+            if (info) dom.content(info, self.renderInfoPanel());
         });
     },
     serviceAction: function (action) {
         var self = this;
+        var label = this.actionText(action);
         var btn = this.svcBtns ? this.svcBtns[action] : null;
         wr.setBusy(btn, true, _('Working...'));
         return callRcInit('wifiroam', action)
@@ -93,7 +121,7 @@ return view.extend({
                             'Version mismatch persists after repair. Please update the plugin packages.',
                         ),
                     );
-                else wr.notify('success', _('Service action applied') + ': ' + action);
+                else wr.notify('success', _('Service action applied') + ': ' + label);
                 return new Promise(function (resolve) {
                     window.setTimeout(resolve, 1500);
                 }).then(function () {
@@ -103,7 +131,7 @@ return view.extend({
             .catch(function (e) {
                 wr.notify(
                     'danger',
-                    _('Service action failed') + ': ' + (e && e.message ? e.message : action),
+                    _('Service action failed') + ': ' + (e && e.message ? e.message : label),
                 );
                 wr.setBusy(btn, false);
                 return self.refreshService();
@@ -184,7 +212,7 @@ return view.extend({
                 auto.checked = self.svcEnabled();
             });
         });
-        return E('div', { class: 'cbi-section' }, [
+        return E('div', { class: 'wr-panel wr-panel-service' }, [
             E('h3', {}, _('Plugin Service')),
             E('div', { class: 'wr-svc-row' }, [
                 E(
@@ -208,6 +236,38 @@ return view.extend({
             ]),
         ]);
     },
+    renderInfoPanel: function () {
+        var st = this.st || {};
+        var running = this.svcRunning();
+        var inst = this.svcInstance();
+        var started = running && st.daemon_started ? Number(st.daemon_started) : null;
+        var uptime = null;
+        if (running) {
+            if (inst && inst.uptime != null) uptime = Number(inst.uptime);
+            else if (started) uptime = Math.max(0, Math.floor(Date.now() / 1000) - started);
+        }
+        var rows = [
+            [_('Daemon Version'), st.version != null ? 'v' + st.version : '-'],
+            [_('Service Status'), running ? _('Running') : _('Stopped')],
+            [_('Start on Boot'), this.svcEnabled() ? _('Enabled') : _('Disabled')],
+            [_('Started At'), started ? wr.fmtTime(started) : '-'],
+            [_('Running For'), uptime != null ? wr.fmtDur(uptime) : '-'],
+            [_('Firmware'), st.firmware || '-'],
+        ];
+        return E('div', { class: 'wr-panel wr-panel-info' }, [
+            E('h3', {}, _('Plugin Information')),
+            E(
+                'div',
+                { class: 'wr-info-grid' },
+                rows.map(function (r) {
+                    return E('div', { class: 'wr-info-item' }, [
+                        E('div', { class: 'wr-info-key' }, r[0]),
+                        E('div', { class: 'wr-info-val' }, r[1]),
+                    ]);
+                }),
+            ),
+        ]);
+    },
     render: function (data) {
         this.st = (data && data[0]) || {};
         this.svc = data && data[1];
@@ -222,12 +282,14 @@ return view.extend({
                     'The running wifiroamd version does not match this LuCI app. Click Restart to repair automatically.',
                 ),
             );
-        return E('div', { id: 'wr-home' }, [
+        return E('div', { id: 'wr-home', class: 'wr-page' }, [
             wr.css(),
-            E('h2', {}, _('Home')),
             E('div', { id: 'wr-status' }, wr.statusBar(this.st || {})),
             verWarn,
-            E('div', { id: 'wr-svc' }, this.renderServicePanel()),
+            E('div', { class: 'wr-home-grid' }, [
+                E('div', { id: 'wr-svc' }, this.renderServicePanel()),
+                E('div', { id: 'wr-info' }, this.renderInfoPanel()),
+            ]),
         ]);
     },
     handleSaveApply: null,

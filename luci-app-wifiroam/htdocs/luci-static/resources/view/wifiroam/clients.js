@@ -454,7 +454,7 @@ return view.extend({
                 self.renderCards();
             },
         });
-        var body = [wr.css(), E('h2', {}, _('Network Management') + ' - ' + _('Clients'))];
+        var body = [wr.css()];
         if (!data)
             body.push(
                 E(
@@ -472,7 +472,7 @@ return view.extend({
                 ]),
                 E('div', { id: 'wr-devices' }),
             );
-        var view = E('div', {}, body);
+        var view = E('div', { class: 'wr-page', id: 'wr-clients' }, body);
         window.setTimeout(function () {
             self.renderCards();
         }, 0);
