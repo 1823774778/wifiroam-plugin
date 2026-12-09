@@ -22,7 +22,7 @@
 
 ### 无线回程：能力探测与自动降级
 
-回程方式由运行时能力决定，自动模式按 **relayd → 仅有线** 选择。WDS 与 802.11s 暂不参与自动选择：WDS 在 ath11k/NSS 一类固件上 4addr 数据面不可靠（关联成功但桥接报文不通），802.11s 创建 mesh vdev 可能返回 `-95 (EOPNOTSUPP)`；直接写 `mode=wds` / `mode=mesh` 仍可手动使用：
+回程方式由运行时能力决定，自动模式按 **relayd → 仅有线** 选择。WDS 与 802.11s 暂不参与自动选择：WDS 在 ath11k/NSS 一类固件上 4addr 数据面不可靠（关联成功但桥接报文不通），802.11s 创建 mesh vdev 可能返回 `-95 (EOPNOTSUPP)`；WDS 可在界面手动选择，802.11s 仍只支持直接写 `mode=mesh`：
 
 - 探测来源：`iw phy` 的接口模式与接口组合、`/sys/class/ieee80211`、驱动名、wpad 变体、relayd 组件与配置模板。
 - 结果缓存到 `/etc/wifiroam/caps.json`；探测规则版本、内核、无线 PHY、驱动名或 wpad/relayd 组件的时间戳变化时自动失效重算，装完 `wpad-mesh`、`relayd` 刷新页面即可生效。
@@ -31,7 +31,7 @@
 - 应用后自检（relayd 看 SAP 侧进程与链路；手动 WDS 看链路/station；SAP 的 lan 还需要从 CAP 网段拿到 DHCP 地址）约 60s 内完成，失败会标记该方式不可用，CAP 与 SAP 各自本地降级（拔掉网线的 SAP 已失去 CAP 控制通道，必须自行完成降级），两端按同一优先顺序收敛。
 - 无线回程时 br-lan 可能没有物理口 carrier，中继 AP 模式会给 lan 设置 `force_link=1`，自检发现 lan 无地址时还会兜底 `ifup lan` / `ifup wifiroam_bh` 并重启 relayd。
 - 有线在位时 SAP 的无线 STA 会被主动暂停，此时不做自检也不判失败；CAP 侧成员全部走有线时同样跳过，避免把「子路由插着网线」误判成无线回程不可用。
-- mesh 使用 WPA3-SAE（OpenWrt 的 802.11s 加密兼容表只接受 SAE），由 CAP 固定信道并随回程配置下发，保证两端同信道；单 radio 设备会复用主 radio，可能触发主 Wi-Fi 短时重启。
+- mesh 使用 WPA3-SAE（OpenWrt 的 802.11s 加密兼容表只接受 SAE），由 CAP 固定信道并随回程配置下发，保证两端同信道；手动 WDS 同样由 CAP 固定并下发回程信道；单 radio 设备会复用主 radio，可能触发主 Wi-Fi 短时重启。
 - relayd 组件存在但缺少 `/etc/config/relayd` 时会自动生成最小配置模板；手动选择的回程方式不会被能力探测否决，仍会下发并由运行时自检判定。
 - 没有无线网卡（如 x86 软路由）时自动判定为仅有线回程。
 

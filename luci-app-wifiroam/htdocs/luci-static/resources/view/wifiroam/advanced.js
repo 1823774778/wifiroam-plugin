@@ -367,9 +367,9 @@ return view.extend({
             return (cc[m] && cc[m].reason) || _('Unavailable');
         }
         // 自动回程使用 relayd：WDS 在 ath11k/NSS 等固件上 4addr 数据面
-        // 不可靠（关联成功但桥接报文不通），暂不作为候选；802.11s 同样
-        // 因 mesh vdev 可能返回 -95 而移除。手动 mode=wds/mesh 仍可用。
-        var MODES = ['relayd'];
+        // 不可靠（关联成功但桥接报文不通），不参与自动选择；802.11s 同样
+        // 因 mesh vdev 可能返回 -95 而移除。WDS 允许手动选择。
+        var MODES = ['wds', 'relayd'];
         function autoMode() {
             if (!caps.wireless) return 'wired_only';
             if (capOk('relayd')) return 'relayd';
@@ -420,9 +420,11 @@ return view.extend({
         );
         bhDev.value = src.device || '';
 
-        // 只列出本机确实可用的方式，不可用的直接不显示（避免出现灰色选项）
+        // 只列出本机确实可用的方式，不可用的直接不显示（避免出现灰色选项）。
+        // WDS 允许手动强制：能力探测标 risky/未通过时仍展示，
+        // 由应用后的数据面自检决定是否降级。
         var available = MODES.filter(function (m) {
-            return capOk(m);
+            return capOk(m) || (m === 'wds' && caps.wireless);
         });
         var modeOpts = [ E('option', { value: 'auto' }, _('Auto (recommended)')) ];
         available.forEach(function (m) {
@@ -452,7 +454,7 @@ return view.extend({
                         ? _('Relayd backhaul: the main AP runs a hidden AP, the sub AP joins as a client and relayd bridges the link at layer 2. Requires AP+STA concurrency.')
                         : m === 'wired_only'
                           ? _('This device has no usable wireless backhaul; use a wired uplink.')
-                          : _('Automatically picks Relayd → Wired only based on runtime capabilities (WDS/802.11s are manual-only for now). Saving restarts Wi-Fi briefly.');
+                          : _('Automatically picks Relayd → Wired only based on runtime capabilities; WDS can be selected manually. Saving restarts Wi-Fi briefly.');
             descEl.textContent = desc;
         }
         bhMode.addEventListener('change', refreshMode);

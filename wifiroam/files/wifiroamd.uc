@@ -3993,7 +3993,7 @@ function apply_backhaul_local(bh, role) {
 		dev = radio.name;
 		band = radio.band;
 		ch = backhaul_channel(dev, band, role, bh);
-		if (mode == "mesh" && ch == "")
+		if ((mode == "mesh" || mode == "wds") && ch == "")
 			return { ok: false, error: "no_channel" };
 	}
 
@@ -4033,6 +4033,10 @@ function apply_backhaul_local(bh, role) {
 			cur.set("wireless", BACKHAUL_SECTION, "key", bh.key);
 			cur.set("wireless", BACKHAUL_SECTION, "network", "lan");
 			cur.set("wireless", BACKHAUL_SECTION, "wds", "1");
+			// WDS 的 AP 和 STA 必须同信道：CAP 固定并随配置下发，
+			// SAP 使用 CAP 下发的同一个 channel
+			cur.set("wireless", dev, "channel", ch);
+			cur.set("wireless", dev, "disabled", "0");
 			if (role == "cap")
 				cur.set("wireless", BACKHAUL_SECTION, "hidden", "1");
 		} else if (mode == "relayd") {
@@ -4097,7 +4101,8 @@ function apply_backhaul_local(bh, role) {
 	wc.set("wifiroam", "backhaul", "key", bh.key ?? "");
 	wc.set("wifiroam", "backhaul", "device",
 		dev != null ? dev : (bh.device ?? ""));
-	wc.set("wifiroam", "backhaul", "channel", mode == "mesh" ? ch : "");
+	wc.set("wifiroam", "backhaul", "channel",
+		(mode == "mesh" || mode == "wds") ? ch : "");
 	// SAP 需要按 CAP 选择的频段挑 radio；wds/relayd 也要下发 band
 	wc.set("wifiroam", "backhaul", "band",
 		mode == "wired_only" ? "" : band);
@@ -4124,7 +4129,7 @@ function apply_backhaul_local(bh, role) {
 	});
 	push_event("backhaul_apply", "",
 		sprintf("ver=%d %s%s", ver, mode,
-		        mode == "mesh" ? " ch=" + ch : ""));
+		        (mode == "mesh" || mode == "wds") ? " ch=" + ch : ""));
 	return { ok: ok, ver, mode, channel: ch, band,
 	         fallback: mode != requested,
 	         error: ok ? null : (relay_err ?? "relayd_template") };
@@ -4499,6 +4504,10 @@ function sap_rx(req) {
 						if (link.cap_mac) {
 							let cp = state.peers[link.cap_mac] ??= { clients: {} };
 							cp.authed = true;
+							// 记录 CAP 的角色信息：ethernet_uplink_port()
+							// 依赖 peers[cap].info.role 检测有线回程/防环路
+							if (m.info) cp.info = m.info;
+							else if (!cp.info) cp.info = { role: "cap" };
 						}
 						push_event("cap_connected", "", state.cfg.cap_ip);
 						log("link to CAP established");
@@ -4796,6 +4805,9 @@ function srv_rx(conn, req) {
 			push_event("ap_online", conn.mac, conn.name ?? "");
 			req.reply({
 				ok: true, role: state.cfg.role,
+				// 让 SAP 侧拿到 CAP 的 self_info（role=cap），
+				// 用于有线回程检测和防环路
+				info: state.cfg.role == "cap" ? self_info() : null,
 				alias_ver: state.aliases.ver,
 				roam_ver: current_roam_cfg().config_ver,
 				backhaul_ver: current_backhaul_cfg().config_ver,
