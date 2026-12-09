@@ -22,6 +22,9 @@ const TCP_PORT = 50608;
 const MAGIC = "WIFIROAM1";
 const ALIAS_DIR = "/etc/wifiroam";
 const ALIAS_PATH = ALIAS_DIR + "/aliases.json";
+// 已被主路由删除的子AP：持久化拒绝其重新认证，确保删除动作不会因
+// 子AP 当时离线而失效（重新配对时清除）
+const REVOKED_PATH = ALIAS_DIR + "/revoked.json";
 const PEER_TTL = 30;        // s without hello -> offline
 const DISCOVER_TTL = 180;   // s unconfigured device stays in discover list
 const HELLO_INTERVAL = 5000;
@@ -36,6 +39,8 @@ const BACKHAUL_CAPS_PATH = ALIAS_DIR + "/caps.json";
 const BACKHAUL_MODES = [ "auto", "mesh", "wds", "relayd" ];
 // 能力探测逻辑版本：升级探测规则后旧 caps.json 必须失效重算
 const CAPS_VER = 3;
+// 配对时改中继 AP 模式前的接口备份，退出组网时据此恢复
+const RELAY_BACKUP_PATH = ALIAS_DIR + "/relay_backup.json";
 
 // 终端历史、固定 AP、定时断网
 const DEVICES_PATH = ALIAS_DIR + "/devices.json";
@@ -232,7 +237,7 @@ let udp_sock;           // discovery socket
 let tcp_srv;            // sync listen socket
 
 // 前向声明：ucode 单遍编译不提升函数声明，使用点必须晚于绑定点
-let sap_report, push_aliases_to, push_roam_to, push_backhaul_to, push_offload_to, push_wifi_to, push_guest_to, apply_result_update, apply_backhaul_result_update, apply_wifi_result_update, apply_guest_result_update, ensure_token, reconfigure, conn_close, leave_all_peers, apply_role_change, sap_leave_network, relay_mode_apply, appctl_dpi_daemon, roam_default_init, backhaul_selfcheck;
+let sap_report, push_aliases_to, push_roam_to, push_backhaul_to, push_offload_to, push_wifi_to, push_guest_to, apply_result_update, apply_backhaul_result_update, apply_wifi_result_update, apply_guest_result_update, ensure_token, reconfigure, conn_close, leave_all_peers, apply_role_change, sap_leave_network, relay_mode_apply, relay_mode_restore, appctl_dpi_daemon, roam_default_init, backhaul_selfcheck;
 // 访客网络：前向声明后置赋值函数（ucode 不提升函数声明）
 let guest_port_sync, guest_after_reload, apply_guest_local, guest_save_local, guest_tick;
 // 需要 local_clients()，只能在它之后绑定
@@ -274,6 +279,7 @@ let state = {
 	roam_ver_applied: 0,
 	backhaul_ver_applied: 0,
 	backhaul_check_ts: 0,    // CAP: 上次无线回程离线自检时间
+	revoked: {},             // CAP: macnorm -> ts，已被删除的子AP
 	steer_last: {},     // macnorm -> 上次 BSS Transition 引导时间
 	steer_tries: {},    // macnorm -> 连续引导无果次数
 	steer_mute: {},     // macnorm -> 强制断开后的静音截止时间
@@ -554,6 +560,30 @@ function alias_save() {
 	cur.load("wifiroam");
 	cur.set("wifiroam", "alias_sync", "ver", "" + state.aliases.ver);
 	cur.commit("wifiroam");
+}
+
+function revoked_load() {
+	try {
+		let data = json(fs.readfile(REVOKED_PATH) ?? "{}");
+		if (type(data) == "object") state.revoked = data;
+	} catch (e) { /* first boot */ }
+}
+
+function revoked_save() {
+	fs.mkdir(ALIAS_DIR);
+	fs.writefile(REVOKED_PATH, sprintf("%.J", state.revoked));
+}
+
+function revoked_add(mn) {
+	if (length(mn) != 12) return;
+	state.revoked[mn] = time();
+	revoked_save();
+}
+
+function revoked_del(mn) {
+	if (state.revoked[mn] == null) return;
+	delete state.revoked[mn];
+	revoked_save();
 }
 
 function alias_apply(mac, name, icon, note) {
@@ -2500,6 +2530,18 @@ function udp_rx() {
 		let mn = macnorm(msg.mac);
 		if (length(mn) != 12 || mn == macnorm(state.self.mac)) continue;
 
+		// 主路由定向通知本子路由退出组网（重置角色 / 删除该子路由时发送）
+		if (msg.type == "leave") {
+			let tgt = macnorm(msg.target ?? "");
+			if (state.cfg.role == "sap" && tgt == macnorm(state.self.mac) &&
+			    (state.link?.cap_mac == mn ||
+			     (state.cfg.cap_ip != "" && msg.ip == state.cfg.cap_ip))) {
+				log("leave frame from CAP (udp)");
+				uloop.timer(100, sap_leave_network);
+			}
+			continue;
+		}
+
 		if (msg.role == "unconfigured") {
 			// 主AP 被重置后会重新广播为 unconfigured：已组网的子AP
 			// 跟随退出，即使 leave 帧丢失也能回到未组网状态
@@ -3861,6 +3903,25 @@ function backhaul_relay_cleanup(cur) {
 	if (sid != null) rc.commit("relayd");
 }
 
+// 退出组网：删掉 CAP 下发的无线回程接口与 relayd 残留，回到未配对状态
+function sap_backhaul_clear() {
+	let cur = uci.cursor();
+	cur.load("wireless");
+	let exists = cur.get("wireless", BACKHAUL_SECTION) != null;
+	if (exists) {
+		cur.delete("wireless", BACKHAUL_SECTION);
+		cur.commit("wireless");
+	}
+	backhaul_relay_cleanup(cur);
+	let wc = uci.cursor();
+	wc.load("wifiroam");
+	wc.set("wifiroam", "backhaul", "enabled", "0");
+	wc.set("wifiroam", "backhaul", "active_mode", "");
+	wc.commit("wifiroam");
+	if (exists)
+		uloop.process("/sbin/wifi", [ "reload" ], null, function() {});
+}
+
 function apply_backhaul_local(bh, role) {
 	let requested = bh.mode ?? "auto";
 	let caps = backhaul_caps(false);
@@ -4295,6 +4356,11 @@ function sap_rx(req) {
 						push_event("cap_connected", "", state.cfg.cap_ip);
 						log("link to CAP established");
 						sap_report();
+					} else if (m?.error == "revoked") {
+						// 主路由已删除本机：立即退出组网并恢复接口，
+						// 不用等下一次 leave 广播
+						log("CAP removed this AP (revoked)");
+						uloop.timer(100, sap_leave_network);
 					} else {
 						log("CAP auth rejected");
 						link.chan.disconnect();
@@ -4404,6 +4470,10 @@ function sap_rx(req) {
 sap_leave_network = function() {
 	if (state.cfg.role != "sap") return false;
 	state.role_ready = false;
+	// 主路由重置角色/删除本子路由时，关闭中继 AP 模式并恢复配对前接口；
+	// 普通断链不会走到这里，中继 AP 模式保持不变
+	relay_mode_restore();
+	sap_backhaul_clear();
 	push_event("unpaired", "", "");
 	apply_roam_local({ enabled: false, ssids: [], config_ver: 0 }, []);
 	state.cfg.role = "unconfigured";
@@ -4557,6 +4627,13 @@ function srv_rx(conn, req) {
 				return 0;
 			}
 			let mn = macnorm(args.mac);
+			// 已被主路由删除的子AP：拒绝重新认证，让它回到未组网状态。
+			// 先让回执写出去再断开，避免子AP只看到断链而不知道原因。
+			if (state.revoked[mn]) {
+				req.reply({ ok: false, error: "revoked" });
+				uloop.timer(300, function() { conn_close(conn); });
+				return 0;
+			}
 			conn.authed = true;
 			conn.mac = uc(args.mac ?? "");
 			conn.name = args.name;
@@ -4748,11 +4825,23 @@ function peer_link_dead(mn, what) {
 	if (p.conn) { let c = p.conn; p.conn = null; conn_close(c); }
 }
 
+// UDP 定向 leave：TCP 控制通道断开/半开时作为兜底，
+// 只有主路由重置角色或删除该子路由才会发送，普通断链不发。
+function send_leave_frame(mn) {
+	udp_send({
+		magic: MAGIC, ver: 1, type: "leave", role: state.cfg.role,
+		mac: state.self.mac, ip: state.self.ip, name: state.self.name,
+		target: maccolon(mn), nonce: state.self.nonce, ts: time(),
+	});
+}
+
 // CAP 重置角色前通知所有已认证子AP退出组网，避免它们继续守着
 // 已经不存在的 token/CAP
 leave_all_peers = function() {
 	let sent = 0;
 	for (let mn, p in state.peers) {
+		revoked_add(mn);
+		send_leave_frame(mn);
 		if (!p.authed || !p.chan) continue;
 		try {
 			p.chan.defer({
@@ -5523,6 +5612,8 @@ let api_obj = {
 			let d = state.discovered[mn];
 			if (!d) return { ok: false, error: "not_found" };
 			if (!d.ip) return { ok: false, error: "no_ip" };
+			// 重新配对时解除之前的删除标记
+			revoked_del(mn);
 
 			let addr = socket.sockaddr({ address: d.ip, port: TCP_PORT });
 			let sock = socket.create(socket.AF_INET,
@@ -5581,7 +5672,11 @@ let api_obj = {
 			let mn = macnorm(mac);
 			let p = state.peers[mn];
 			if (!p) return { ok: false, error: "not_found" };
-			if (p.authed && p.chan)
+			// TCP 与 UDP 双通道通知：子路由据此关闭中继 AP 模式并恢复接口。
+			// 同时记入删除列表，子路由当时离线、错过通知时重连也会被拒绝。
+			revoked_add(mn);
+			send_leave_frame(mn);
+			if (p.chan)
 				try {
 					p.chan.defer({
 						method: "leave", data: {},
@@ -6094,6 +6189,93 @@ function rt_reload_services() {
 	});
 }
 
+// 关闭 router-tool 中继 AP 模式并按 ap_state 快照恢复原接口配置。
+// 快照由 rt_enable_ap 生成：options 记录被改动前的旧值，created 记录
+// 新建的 section。只按快照回滚，不猜测固件默认值。
+function rt_disable_ap() {
+	let cur = uci.cursor();
+	cur.load("router-tool");
+	let snap = null;
+	try { snap = json(cur.get("router-tool", "main", "ap_state") ?? "null"); } catch (e) {}
+	if (type(snap) != "object") return false;
+
+	let cfgs = { network: true, dhcp: true, firewall: true, wireless: true };
+	for (let o in snap.options ?? []) cfgs[o.config] = true;
+	for (let c in snap.created ?? []) cfgs[c.config] = true;
+	for (let c in keys(cfgs)) cur.load(c);
+
+	for (let o in snap.options ?? []) {
+		if (o.sid == null || o.key == null) continue;
+		if (cur.get(o.config, o.sid) == null) continue;
+		if (o.value == null) cur.delete(o.config, o.sid, o.key);
+		else cur.set(o.config, o.sid, o.key, o.value);
+	}
+	for (let c in snap.created ?? []) {
+		if (c.sid == null) continue;
+		if (cur.get(c.config, c.sid) != null)
+			cur.delete(c.config, c.sid);
+	}
+	if (cur.get("router-tool", "main") == null)
+		cur.set("router-tool", "main", "settings");
+	cur.set("router-tool", "main", "ap_mode", "0");
+	cur.delete("router-tool", "main", "ap_state");
+
+	for (let c in keys(cfgs)) cur.commit(c);
+	cur.commit("router-tool");
+	rt_reload_services();
+	return true;
+}
+
+// 无 router-tool 时的退化中继只改 network，按备份恢复这部分字段
+function relay_backup_restore_net(map) {
+	if (type(map) != "object") return false;
+	let cur = uci.cursor();
+	cur.load("network");
+	let changed = false;
+	for (let sid, opts in map) {
+		if (cur.get("network", sid) == null) continue;
+		for (let k, v in opts) {
+			let old = cur.get("network", sid, k);
+			if (v == null) {
+				if (old != null) { cur.delete("network", sid, k); changed = true; }
+			} else if (sprintf("%J", old) != sprintf("%J", v)) {
+				cur.set("network", sid, k, v);
+				changed = true;
+			}
+		}
+	}
+	if (!changed) return true;
+	cur.commit("network");
+	uloop.process("/etc/init.d/network", [ "reload" ], null, function() {});
+	uloop.process("/sbin/wifi", [ "reload" ], null, function() {});
+	return true;
+}
+
+// 记录配对前的接口状态。kind=router-tool 时快照已由 rt_enable_ap 写进
+// /etc/config/router-tool，这里只留一个标记；退化路径必须在改动前调用。
+function relay_backup_save(kind) {
+	let data = { kind, ts: time() };
+	if (kind == "fallback") {
+		let cur = uci.cursor();
+		cur.load("network");
+		let map = {};
+		for (let sid, keys in {
+			lan: [ "proto", "ipaddr", "netmask", "gateway", "dns",
+			       "broadcast", "ip6addr", "ip6gw" ],
+			wan: [ "proto", "disabled" ],
+			wan6: [ "proto", "device", "disabled" ],
+		}) {
+			if (cur.get("network", sid) == null) continue;
+			let opts = {};
+			for (let k in keys) opts[k] = cur.get("network", sid, k);
+			map[sid] = opts;
+		}
+		data.network = map;
+	}
+	fs.mkdir(ALIAS_DIR);
+	fs.writefile(RELAY_BACKUP_PATH, sprintf("%J", data));
+}
+
 function rt_enable_ap() {
 	let board = {};
 	try { board = json(fs.readfile("/etc/board.json") ?? "{}") ?? {}; } catch (e) {}
@@ -6286,6 +6468,8 @@ relay_mode_apply = function() {
 	if ((fs.access("/etc/config/router-tool") ||
 	     fs.access("/usr/share/luci/menu.d/luci-app-router-tool.json")) &&
 	    rt_enable_ap()) {
+		// 快照已由 rt_enable_ap 写入 router-tool 配置，这里只留恢复标记
+		relay_backup_save("router-tool");
 		log("relay: enabled router-tool relay AP mode");
 		return true;
 	}
@@ -6295,6 +6479,8 @@ relay_mode_apply = function() {
 	let cur = uci.cursor();
 	cur.load("network");
 	if (cur.get("network", "lan") == null) return false;
+	// 修改前先备份，退出组网时按此恢复
+	relay_backup_save("fallback");
 	cur.set("network", "lan", "proto", "dhcp");
 	for (let k in [ "ipaddr", "netmask", "gateway", "dns",
 	                "broadcast", "ip6addr", "ip6gw" ])
@@ -6313,6 +6499,33 @@ relay_mode_apply = function() {
 	uloop.process("/etc/init.d/network", [ "reload" ], null, function() {});
 	uloop.process("/sbin/wifi", [ "reload" ], null, function() {});
 	return true;
+};
+
+// 退出组网时恢复配对前的接口状态并关闭中继 AP 模式。
+// 只有主路由重置角色 / 删除该子路由（leave 帧或定向 UDP leave）会调用；
+// 主路由只是断链、离线重连都不会触发，保持中继 AP 模式继续工作。
+relay_mode_restore = function() {
+	let raw = null;
+	try { raw = json(fs.readfile(RELAY_BACKUP_PATH) ?? "null"); } catch (e) {}
+	let ok = false;
+	if (type(raw) == "object") {
+		if (raw.kind == "router-tool") ok = rt_disable_ap();
+		else if (raw.kind == "fallback") ok = relay_backup_restore_net(raw.network);
+		try { fs.unlink(RELAY_BACKUP_PATH); } catch (e) {}
+	}
+	if (ok) {
+		log("relay: restored pre-pairing interface state");
+		return true;
+	}
+
+	// 升级前已完成配对、没有备份文件时，只要仍在中继 AP 模式就按快照恢复
+	let cur = uci.cursor();
+	cur.load("router-tool");
+	if (cur.get("router-tool", "main", "ap_mode") == "1" && rt_disable_ap()) {
+		log("relay: restored router-tool AP mode from snapshot");
+		return true;
+	}
+	return false;
 };
 
 // 插件启用后按默认设置开启漫游：首次启动（从未保存过漫游配置）时，
@@ -6361,6 +6574,7 @@ function main() {
 
 	load_config();
 	alias_load();
+	revoked_load();
 	devlist_load();
 	backhaul_migrate();
 	detect_self();
