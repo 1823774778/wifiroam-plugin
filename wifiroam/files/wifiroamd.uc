@@ -900,6 +900,51 @@ function appctl_hw_suspend(on) {
 	}
 }
 
+// 未组网设备常用 WAN 口接在主路由网段，配对 TCP/UDP 会落在 WAN
+// 区域。仅在 unconfigured 角色临时放行 50607/50608，配对完成后删除。
+function pair_firewall_sync() {
+	let cur = uci.cursor();
+	cur.load("firewall");
+	let has_wan = false;
+	cur.foreach("firewall", "zone", function(z) {
+		if (z.name == "wan") has_wan = true;
+	});
+	let sid = "wifiroam_pair";
+	let want = state.cfg.role == "unconfigured" && has_wan;
+	let have = cur.get("firewall", sid);
+	let changed = false;
+	if (!want) {
+		if (have != null) {
+			cur.delete("firewall", sid);
+			changed = true;
+		}
+	} else {
+		if (have == null) {
+			cur.set("firewall", sid, "rule");
+			changed = true;
+		}
+		let opts = {
+			name: "wifiroam pairing",
+			src: "wan",
+			proto: [ "tcp", "udp" ],
+			dest_port: [ "50607", "50608" ],
+			target: "ACCEPT",
+			family: "ipv4",
+			enabled: "1",
+		};
+		for (let k, v in opts) {
+			if (sprintf("%J", cur.get("firewall", sid, k)) != sprintf("%J", v)) {
+				cur.set("firewall", sid, k, v);
+				changed = true;
+			}
+		}
+	}
+	if (changed) {
+		cur.commit("firewall");
+		cmd_output("/etc/init.d/firewall reload >/dev/null 2>&1");
+	}
+}
+
 function appctl_table_remove() {
 	appctl_dpi_daemon("stop");
 	cmd_output(sprintf("nft delete table inet %s 2>/dev/null", APPCTL_TABLE));
@@ -5293,6 +5338,7 @@ apply_role_change = function() {
 			cmd_output("/etc/init.d/dnsmasq restart >/dev/null 2>&1");
 	}
 	reconfigure();
+	pair_firewall_sync();
 	state.role_ready = true;
 };
 
@@ -5652,6 +5698,7 @@ function main() {
 	alias_load();
 	devlist_load();
 	detect_self();
+	pair_firewall_sync();
 	// 建规则要用到本机接口/网桥信息，必须放在 detect_self 之后
 	appctl_load();
 	ban_load();
