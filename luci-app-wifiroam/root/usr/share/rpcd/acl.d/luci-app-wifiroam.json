@@ -21,15 +21,15 @@
         ],
         "service": [
           "list"
-        ],
-        "rc": [
-          "list"
-        ],
-        "file": {
-          "/etc/wifiroam_topomap.json": [
-            "read"
-          ]
-        }
+        ]
+      },
+      "rc": [
+        "list"
+      ],
+      "file": {
+        "/etc/wifiroam_topomap.json": [
+          "read"
+        ]
       }
     },
     "write": {
@@ -52,15 +52,15 @@
           "set_wifi",
           "set_guest",
           "wake"
-        ],
-        "rc": [
-          "init"
-        ],
-        "file": {
-          "/etc/wifiroam_topomap.json": [
-            "write"
-          ]
-        }
+        ]
+      },
+      "rc": [
+        "init"
+      ],
+      "file": {
+        "/etc/wifiroam_topomap.json": [
+          "write"
+        ]
       }
     }
   }
