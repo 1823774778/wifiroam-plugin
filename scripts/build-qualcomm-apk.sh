@@ -20,6 +20,7 @@
 #   DIST_DIR         默认 <repo>/dist/qualcomm-apk-<target>
 #
 set -euo pipefail
+export GIT_TERMINAL_PROMPT=0
 
 if [ "${1:-}" = "-h" ] || [ "${1:-}" = "--help" ]; then
     awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0"
@@ -119,12 +120,16 @@ src-git packages https://github.com/openwrt/packages.git^$FEED_BRANCH
 src-git luci https://github.com/openwrt/luci.git^$FEED_BRANCH
 EOF
 
-    local feed
+    local feed repo
     for feed in base packages luci; do
+        case "$feed" in
+            base) repo="https://github.com/openwrt/openwrt.git" ;;
+            packages) repo="https://github.com/openwrt/packages.git" ;;
+            luci) repo="https://github.com/openwrt/luci.git" ;;
+        esac
         if [ ! -d "feeds/$feed/.git" ]; then
             log "克隆 feeds/$feed"
-            git clone --depth 1 --branch "$FEED_BRANCH" \
-                "https://github.com/openwrt/$feed.git" "feeds/$feed"
+            git clone --depth 1 --branch "$FEED_BRANCH" "$repo" "feeds/$feed"
         fi
     done
 
