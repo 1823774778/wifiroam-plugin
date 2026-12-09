@@ -3503,6 +3503,41 @@ function pick_radio(prefer) {
 	return null;
 }
 
+// 读取指定 MAC 在网桥 FDB 中的最近使用年龄（秒）。
+// 返回 null 表示无法获取（命令或内核不支持缓存信息）。
+function fdb_used_age(mn) {
+	let data = cmd_output(`bridge -s fdb show br ${state.brdev} 2>/dev/null`);
+	if (data != "") {
+		let up = split(trim(fs.readfile("/proc/uptime") ?? "0"), " ");
+		let uptime = int(up[0] ?? "0");
+		if (uptime > 0) {
+			for (let line in split(data, "\n")) {
+				let f = split(trim(line), /[ \t]+/);
+				if (length(f) < 4) continue;
+				if (index(f, "self") >= 0 || index(f, "permanent") >= 0) continue;
+				if (macnorm(f[0]) != mn) continue;
+				let used = field_after(f, "used");
+				if (used == null) return null;
+				let secs = int(split(used, "/")[0] ?? "0");
+				if (secs <= 0) return null;
+				let age = uptime - secs;
+				return age > 0 ? age : 0;
+			}
+		}
+	}
+	// 部分固件没有 iproute2 的 bridge -s，退回 brctl 的 ageing 列
+	data = cmd_output(`brctl showmacs ${state.brdev} 2>/dev/null`);
+	for (let line in split(data, "\n")) {
+		let f = split(trim(line), /[ \t]+/);
+		if (length(f) < 4) continue;
+		if (macnorm(f[1]) != mn) continue;
+		if (f[2] == "yes") return null;
+		let age = int(f[3]);
+		return age >= 0 ? age : null;
+	}
+	return null;
+}
+
 // 上级 AP 的 MAC 若出现在以太网口上，说明当前仍有有线回程。
 // 此时不能把 STA 桥进 br-lan，否则会形成二层环路；只暂存配置待拔线后自动启用。
 function ethernet_uplink_port() {
@@ -3521,6 +3556,15 @@ function ethernet_uplink_port() {
 		let carrier = "";
 		try { carrier = trim(fs.readfile("/sys/class/net/" + port + "/carrier") ?? ""); } catch (e) {}
 		if (carrier == "0") continue;
+		// carrier 在位仍可能是陈旧条目：例如把电脑插到了原来连接
+		// 主路由的同一个口。FDB used 超过 60s 说明主路由已不再从
+		// 该口发流量，按未连接处理，让 WDS STA 立即恢复。
+		let age = fdb_used_age(mn);
+		if (age != null && age > 60) {
+			log(sprintf("backhaul: ignore stale wired FDB entry %s on %s (age %ds)",
+			            maccolon(mn), port, age));
+			continue;
+		}
 		return port;
 	}
 	return null;
