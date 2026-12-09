@@ -38,7 +38,7 @@ const BACKHAUL_DEFAULT_SSID = "wifiroam-bh";
 const BACKHAUL_CAPS_PATH = ALIAS_DIR + "/caps.json";
 const BACKHAUL_MODES = [ "auto", "mesh", "wds", "relayd" ];
 // 能力探测逻辑版本：升级探测规则后旧 caps.json 必须失效重算
-const CAPS_VER = 3;
+const CAPS_VER = 4;
 // 配对时改中继 AP 模式前的接口备份，退出组网时据此恢复
 const RELAY_BACKUP_PATH = ALIAS_DIR + "/relay_backup.json";
 
@@ -237,7 +237,7 @@ let udp_sock;           // discovery socket
 let tcp_srv;            // sync listen socket
 
 // 前向声明：ucode 单遍编译不提升函数声明，使用点必须晚于绑定点
-let sap_report, push_aliases_to, push_roam_to, push_backhaul_to, push_offload_to, push_wifi_to, push_guest_to, apply_result_update, apply_backhaul_result_update, apply_wifi_result_update, apply_guest_result_update, ensure_token, reconfigure, conn_close, leave_all_peers, apply_role_change, sap_leave_network, relay_mode_apply, relay_mode_restore, appctl_dpi_daemon, roam_default_init, backhaul_selfcheck;
+let sap_report, push_aliases_to, push_roam_to, push_backhaul_to, push_offload_to, push_wifi_to, push_guest_to, apply_result_update, apply_backhaul_result_update, apply_wifi_result_update, apply_guest_result_update, ensure_token, reconfigure, conn_close, leave_all_peers, apply_role_change, sap_leave_network, relay_mode_apply, relay_mode_restore, sap_relay_ensure, appctl_dpi_daemon, roam_default_init, backhaul_selfcheck;
 // 访客网络：前向声明后置赋值函数（ucode 不提升函数声明）
 let guest_port_sync, guest_after_reload, apply_guest_local, guest_save_local, guest_tick;
 // 需要 local_clients()，只能在它之后绑定
@@ -3776,13 +3776,24 @@ function backhaul_caps(force) {
 	else
 		caps.caps.mesh = { ok: true, reason: "支持 802.11s" };
 
-	// WDS 只需要 AP 接口带 4 地址（wds=1），不依赖 AP/VLAN 模式。
-	// 不少驱动（含 ath11k）不声明 AP/VLAN 但 WDS 可用，因此以 AP 能力
-	// 为门槛，实际可用性由应用后的运行时自检判定。
-	if (!has_ap)
-		caps.caps.wds = { ok: false, reason: "驱动未声明 AP 接口" };
-	else
-		caps.caps.wds = { ok: true, reason: "支持 WDS（AP + 运行时自检）" };
+	// WDS 的 SAP 侧需要在本机 AP 运行的同时再建一个回程 STA，
+	// 因此和 relayd 一样要求 AP+STA 并发；驱动未上报组合信息时交给
+	// 运行时自检判断。ath11k/ath10k 的 4addr 还额外依赖 TX/组播修复，
+	// 这里标记为高风险，最终由数据面自检（lan 是否拿到 CAP 网段地址）
+	// 决定是否降级。
+	caps.caps.wds = { ok: false, reason: "驱动未声明 AP 接口" };
+	if (has_ap) {
+		if (!caps.combo.ap_plus_sta && !combo_unknown) {
+			caps.caps.wds = { ok: false,
+				reason: "接口组合不支持 AP+STA 并发" };
+		} else if (match(lc(caps.driver), /ath1[01]k/) != null) {
+			caps.caps.wds = { ok: true, risky: true,
+				reason: "支持 WDS（ath11k/ath10k 4addr 需通过数据面自检）" };
+		} else {
+			caps.caps.wds = { ok: true,
+				reason: "支持 WDS（AP + 运行时自检）" };
+		}
+	}
 
 	let relayd_bin = fs.access("/etc/init.d/relayd") ||
 	                 fs.access("/usr/sbin/relayd");
@@ -4057,6 +4068,7 @@ function apply_backhaul_local(bh, role) {
 	wc.set("wifiroam", "backhaul", "config_ver", "" + ver);
 	wc.commit("wifiroam");
 	state.backhaul_ver_applied = ver;
+	if (role == "sap") state.bh_ip_refreshed = false;
 
 	uloop.process("/sbin/wifi", [ "reload" ], null, function(res) {
 		log("backhaul wifi reload rc=" + res);
@@ -4072,6 +4084,44 @@ function apply_backhaul_local(bh, role) {
 		        mode == "mesh" ? " ch=" + ch : ""));
 	return { ok: ok, ver, mode, channel: ch, band,
 	         fallback: mode != requested, error: ok ? null : "relayd_template" };
+}
+
+// 数据面验证：WDS/relayd 关联成功不代表二层桥接可用。SAP 只有在 lan
+// 从 CAP 网段拿到 DHCP 地址时才算真正可用；CAP 侧无法直接验证，交给
+// SAP 自检和断链后的定期强制自检。
+function ipv4_same_subnet(ip, net_ip, mask) {
+	let a = split(ip, "."), b = split(net_ip, ".");
+	if (length(a) != 4 || length(b) != 4) return false;
+	let m = int(mask ?? 24);
+	if (m <= 0 || m > 32) m = 24;
+	for (let i = 0; i < 4; i++) {
+		let bits = m - i * 8;
+		if (bits <= 0) break;
+		let mm = bits >= 8 ? 255 : (256 - (1 << (8 - bits)));
+		if ((int(a[i]) & mm) != (int(b[i]) & mm)) return false;
+	}
+	return true;
+}
+
+function backhaul_data_ok() {
+	let st = ubusc.call("network.interface.lan", "status") ?? {};
+	let ip = st?.["ipv4-address"]?.[0]?.address ?? null;
+	if (!ip) return false;
+	let cap_ip = state.cfg.cap_ip != "" ? state.cfg.cap_ip : (state.cap_learned ?? "");
+	let ping_ok = false;
+	if (cap_ip != "") {
+		let mask = st?.["ipv4-address"]?.[0]?.mask ?? 24;
+		if (!ipv4_same_subnet(ip, cap_ip, mask)) return false;
+		ping_ok = trim(cmd_output(sprintf(
+			"ping -c 1 -W 2 %s 2>/dev/null | grep -c 'bytes from'", cap_ip))) != "0";
+		if (!ping_ok)
+			log(sprintf("backhaul: lan %s up but CAP %s did not answer ping", ip, cap_ip));
+	}
+	// DHCP 地址落在 CAP 网段即可；静态地址还要求能触达 CAP，
+	// 避免升级前遗留的旧静态 IP 被误判成回程可用。
+	if ((st.proto ?? "") != "" && st.proto != "dhcp" && cap_ip != "" && !ping_ok)
+		return false;
+	return true;
 }
 
 // 应用后自检：失败则标记该模式不可用，本地切到下一个候选；
@@ -4105,9 +4155,26 @@ backhaul_selfcheck = function(mode, ver, role, tries, force) {
 		if (mode == "relayd")
 			ok = ok && trim(cmd_output("pidof relayd 2>/dev/null")) != "";
 	} else ok = true;
+	// 关联成功后再验证数据面：SAP 必须从 CAP 网段拿到 DHCP 地址，
+	// 否则现象就是「WDS 已连接但拿不到 IP」，需要在 60s 后降级。
+	if (ok && role == "sap" && (mode == "wds" || mode == "relayd") &&
+	    !backhaul_data_ok()) {
+		log(sprintf("backhaul %s link up but lan has no usable CAP-subnet IP (try %d)",
+			mode, tries));
+		ok = false;
+	}
 	if (ok) {
 		log(sprintf("backhaul selfcheck ok: %s", mode));
 		push_event("backhaul_selfcheck", "", sprintf("%s ok", mode));
+		// 无线回程通常晚于配对建立，配对后 8s×4 的 IP 刷新窗口可能已结束；
+		// 链路真正可用后补一次探测，避免拓扑页一直显示子路由无 IP。
+		if (role == "sap" && !state.bh_ip_refreshed) {
+			state.bh_ip_refreshed = true;
+			detect_self();
+			send_hello();
+			uloop.timer(8000, function() { detect_self(); send_hello(); });
+			uloop.timer(16000, function() { detect_self(); send_hello(); });
+		}
 		return;
 	}
 	// mesh 接口迟迟建不出来说明驱动/固件不支持（如 ath11k+NSS 报 -95），
@@ -4175,6 +4242,7 @@ function backhaul_tick() {
 	if ((cur.get("wireless", BACKHAUL_SECTION, "disabled") ?? "0") == want) return;
 	cur.set("wireless", BACKHAUL_SECTION, "disabled", want);
 	cur.commit("wireless");
+	if (want == "0") state.bh_ip_refreshed = false;
 	push_event("backhaul_link", "",
 		want == "1" ? "wired uplink detected, wireless STA paused"
 		            : "cable removed, wireless backhaul enabled");
@@ -4357,6 +4425,8 @@ function sap_rx(req) {
 						push_event("cap_connected", "", state.cfg.cap_ip);
 						log("link to CAP established");
 						sap_report();
+						// 重连时兜底检查中继 AP 模式（旧配对/升级场景）
+						uloop.timer(2000, sap_relay_ensure);
 					} else if (m?.error == "revoked") {
 						// 主路由已删除本机：立即退出组网并恢复接口，
 						// 不用等下一次 leave 广播
@@ -6227,6 +6297,43 @@ function rt_disable_ap() {
 	return true;
 }
 
+// 记录 lan/wan/wan6 的 DHCP server 配置，退化路径需要一并关闭和恢复，
+// 否则子路由会保留自己的 dnsmasq，与主路由在同一二层网段抢答。
+function relay_dhcp_snapshot(cur) {
+	let map = {};
+	cur.foreach("dhcp", "dhcp", function(s) {
+		let iface = s.interface ?? s[".name"];
+		if (index([ "lan", "wan", "wan6" ], iface) < 0) return;
+		let opts = {};
+		for (let k in [ "ignore", "dhcpv4", "ra", "dhcpv6", "ndp",
+		                "master", "ndproxy_routing" ])
+			opts[k] = cur.get("dhcp", s[".name"], k);
+		map[s[".name"]] = opts;
+	});
+	return map;
+}
+
+function relay_backup_restore_dhcp(map) {
+	if (type(map) != "object") return false;
+	let cur = uci.cursor();
+	cur.load("dhcp");
+	let changed = false;
+	for (let sid, opts in map) {
+		if (cur.get("dhcp", sid) == null) continue;
+		for (let k, v in opts) {
+			let old = cur.get("dhcp", sid, k);
+			if (v == null) {
+				if (old != null) { cur.delete("dhcp", sid, k); changed = true; }
+			} else if (sprintf("%J", old) != sprintf("%J", v)) {
+				cur.set("dhcp", sid, k, v);
+				changed = true;
+			}
+		}
+	}
+	if (changed) cur.commit("dhcp");
+	return changed;
+}
+
 // 无 router-tool 时的退化中继只改 network，按备份恢复这部分字段
 function relay_backup_restore_net(map) {
 	if (type(map) != "object") return false;
@@ -6259,6 +6366,7 @@ function relay_backup_save(kind) {
 	if (kind == "fallback") {
 		let cur = uci.cursor();
 		cur.load("network");
+		cur.load("dhcp");
 		let map = {};
 		for (let sid, keys in {
 			lan: [ "proto", "ipaddr", "netmask", "gateway", "dns",
@@ -6272,6 +6380,7 @@ function relay_backup_save(kind) {
 			map[sid] = opts;
 		}
 		data.network = map;
+		data.dhcp = relay_dhcp_snapshot(cur);
 	}
 	fs.mkdir(ALIAS_DIR);
 	fs.writefile(RELAY_BACKUP_PATH, sprintf("%J", data));
@@ -6496,10 +6605,68 @@ relay_mode_apply = function() {
 		cur.delete("network", "wan6", "disabled");
 	}
 	cur.commit("network");
+
+	// 退化路径同样要关掉本机 DHCP server：lan 变成 DHCP 客户端后，
+	// 保留 dnsmasq 会和 CAP 在同一二层网段抢答，终端可能拿不到地址。
+	let dc = uci.cursor();
+	dc.load("dhcp");
+	let dchg = false;
+	dc.foreach("dhcp", "dhcp", function(s) {
+		let iface = s.interface ?? s[".name"];
+		if (index([ "lan", "wan", "wan6" ], iface) < 0) return;
+		for (let k, v in { ignore: "1", dhcpv4: "disabled", ra: "disabled",
+		                   dhcpv6: "disabled", ndp: "disabled", master: "0" }) {
+			if ((dc.get("dhcp", s[".name"], k) ?? "") != v) {
+				dc.set("dhcp", s[".name"], k, v);
+				dchg = true;
+			}
+		}
+	});
+	if (dchg) dc.commit("dhcp");
 	log("relay: LAN DHCP fallback applied");
-	uloop.process("/etc/init.d/network", [ "reload" ], null, function() {});
-	uloop.process("/sbin/wifi", [ "reload" ], null, function() {});
+	uloop.process("/etc/init.d/network", [ "reload" ], null, function() {
+		uloop.process("/etc/init.d/dnsmasq", [ "reload" ], null, function() {
+			uloop.process("/etc/init.d/odhcpd", [ "reload" ], null, function() {
+				uloop.process("/sbin/wifi", [ "reload" ], null, function() {});
+			});
+		});
+	});
 	return true;
+};
+
+// SAP 启动/重连时的幂等兜底：旧版本配对、配对后升级或配对时守护进程
+// 重启过的子路由可能仍停在静态 lan，需要补跑中继 AP 模式；已经在中继
+// AP 模式的只补齐 DHCP server 关闭，避免和 CAP 在同一网段抢答。
+sap_relay_ensure = function() {
+	if (state.cfg.role != "sap") return false;
+	let cur = uci.cursor();
+	cur.load("network");
+	if (cur.get("network", "lan") == null) return false;
+	if ((cur.get("network", "lan", "proto") ?? "") != "dhcp") {
+		log("sap: lan is not a dhcp client, re-applying relay AP mode");
+		return relay_mode_apply();
+	}
+	let dc = uci.cursor();
+	dc.load("dhcp");
+	let changed = false;
+	dc.foreach("dhcp", "dhcp", function(s) {
+		let iface = s.interface ?? s[".name"];
+		if (index([ "lan", "wan", "wan6" ], iface) < 0) return;
+		for (let k, v in { ignore: "1", dhcpv4: "disabled", ra: "disabled",
+		                   dhcpv6: "disabled", ndp: "disabled", master: "0" }) {
+			if ((dc.get("dhcp", s[".name"], k) ?? "") != v) {
+				dc.set("dhcp", s[".name"], k, v);
+				changed = true;
+			}
+		}
+	});
+	if (changed) {
+		dc.commit("dhcp");
+		uloop.process("/etc/init.d/dnsmasq", [ "reload" ], null, function() {});
+		uloop.process("/etc/init.d/odhcpd", [ "reload" ], null, function() {});
+		log("sap: disabled local DHCP server for relay AP mode");
+	}
+	return changed;
 };
 
 // 退出组网时恢复配对前的接口状态并关闭中继 AP 模式。
@@ -6510,8 +6677,17 @@ relay_mode_restore = function() {
 	try { raw = json(fs.readfile(RELAY_BACKUP_PATH) ?? "null"); } catch (e) {}
 	let ok = false;
 	if (type(raw) == "object") {
-		if (raw.kind == "router-tool") ok = rt_disable_ap();
-		else if (raw.kind == "fallback") ok = relay_backup_restore_net(raw.network);
+		if (raw.kind == "router-tool") {
+			ok = rt_disable_ap();
+		} else if (raw.kind == "fallback") {
+			let nok = relay_backup_restore_net(raw.network);
+			let dok = relay_backup_restore_dhcp(raw.dhcp);
+			ok = nok || dok;
+			if (dok) {
+				uloop.process("/etc/init.d/dnsmasq", [ "reload" ], null, function() {});
+				uloop.process("/etc/init.d/odhcpd", [ "reload" ], null, function() {});
+			}
+		}
 		try { fs.unlink(RELAY_BACKUP_PATH); } catch (e) {}
 	}
 	if (ok) {
@@ -6579,6 +6755,9 @@ function main() {
 	devlist_load();
 	backhaul_migrate();
 	detect_self();
+	// 启动时兜底：已配对的子路由若仍是静态 lan，补跑中继 AP 模式
+	if (state.cfg.role == "sap")
+		uloop.timer(5000, sap_relay_ensure);
 	pair_firewall_sync();
 	// 建规则要用到本机接口/网桥信息，必须放在 detect_self 之后
 	appctl_load();
