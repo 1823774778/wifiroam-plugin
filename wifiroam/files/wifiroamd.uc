@@ -3832,10 +3832,11 @@ function select_backhaul_mode(caps, requested) {
 	if (requested && requested != "auto") {
 		return backhaul_mode_ok(caps, requested) ? requested : null;
 	}
-	// 自动模式优先 WDS：它只占用 AP/STA 两个接口，兼容性最好；
-	// 802.11s 需要额外的 mesh vdev，部分厂商固件（如 ath11k + NSS）
-	// 虽然 iw phy 声明 mesh point，实际却无法创建第三个 vdev。
-	for (let m in [ "wds", "mesh", "relayd" ])
+	// 自动模式优先 WDS：它只占用 AP/STA 两个接口，兼容性最好。
+	// 802.11s 已从候选列表移除：它在 ath11k/NSS 一类固件上虽然被
+	// iw phy 声明为可用，实际创建 mesh vdev 时会返回 -95/EOPNOTSUPP，
+	// 留着只会让自动模式先失败一次再降级。显式写入 mode=mesh 仍可用。
+	for (let m in [ "wds", "relayd" ])
 		if (backhaul_mode_ok(caps, m)) return m;
 	return "wired_only";
 }

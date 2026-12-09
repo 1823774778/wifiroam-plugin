@@ -366,10 +366,12 @@ return view.extend({
         function capText(m) {
             return (cc[m] && cc[m].reason) || _('Unavailable');
         }
+        // 802.11s 已在 ath11k/NSS 等固件上验证不可用（mesh vdev 创建返回 -95），
+        // 不再出现在候选里；WDS 不可用时才退到 relayd，最后仅有线。
+        var MODES = ['wds', 'relayd'];
         function autoMode() {
             if (!caps.wireless) return 'wired_only';
             if (capOk('wds')) return 'wds';
-            if (capOk('mesh')) return 'mesh';
             if (capOk('relayd')) return 'relayd';
             return 'wired_only';
         }
@@ -418,16 +420,17 @@ return view.extend({
         );
         bhDev.value = src.device || '';
 
+        // 只列出本机确实可用的方式，不可用的直接不显示（避免出现灰色选项）
+        var available = MODES.filter(function (m) {
+            return capOk(m);
+        });
         var modeOpts = [ E('option', { value: 'auto' }, _('Auto (recommended)')) ];
-        ['mesh', 'wds', 'relayd'].forEach(function (m) {
-            var ok = capOk(m);
-            // 不锁死选项：能力探测只作参考，手动选择后仍会下发并由运行时自检判定
-            modeOpts.push(
-                E('option', { value: m }, modeLabel(m) + (ok ? '' : ' — ' + capText(m))),
-            );
+        available.forEach(function (m) {
+            modeOpts.push(E('option', { value: m }, modeLabel(m)));
         });
         var bhMode = E('select', { class: 'cbi-input-select' }, modeOpts);
         var wanted = src.mode || 'auto';
+        if (wanted !== 'auto' && available.indexOf(wanted) < 0) wanted = 'auto';
         bhMode.value = wanted;
 
         var descEl = E('div', { class: 'wr-hint' });
@@ -439,22 +442,17 @@ return view.extend({
                 modeHint.textContent =
                     _('Detected mode') + ': ' + modeLabel(am) +
                     (cc[am] ? ' — ' + capText(am) : ' — ' + _('Wired backhaul only'));
-            else
-                modeHint.textContent =
-                    capText(m) +
-                    (capOk(m)
-                        ? ''
-                        : ' — ' + _('Will still be applied and verified at runtime.'));
+            else modeHint.textContent = capText(m);
             var desc =
                 m === 'mesh'
                     ? _('Mesh backhaul: both ends must use the same channel and subnet; 802.11r is supported; single-hop throughput is roughly halved.')
                     : m === 'wds'
-                      ? _('Creates a hidden WDS backhaul SSID on the main AP and a client uplink on sub APs. Sub APs with a working cable automatically pause the wireless uplink to avoid L2 loops. Saving restarts Wi-Fi briefly.')
+                      ? _('WDS backhaul: the main AP runs an AP (WDS) interface and sub APs join as Client (WDS); both ends enable 4-address frames. Sub APs with a working cable automatically pause the wireless uplink to avoid L2 loops. Saving restarts Wi-Fi briefly.')
                       : m === 'relayd'
                         ? _('Relayd backhaul: the main AP runs a hidden AP, the sub AP joins as a client and relayd bridges the link at layer 2. Requires AP+STA concurrency.')
                         : m === 'wired_only'
                           ? _('This device has no usable wireless backhaul; use a wired uplink.')
-                          : _('Automatically picks WDS → Mesh → Relayd → Wired only based on runtime capabilities. Saving restarts Wi-Fi briefly.');
+                          : _('Automatically picks WDS → Relayd → Wired only based on runtime capabilities. Saving restarts Wi-Fi briefly.');
             descEl.textContent = desc;
         }
         bhMode.addEventListener('change', refreshMode);

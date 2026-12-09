@@ -529,8 +529,8 @@ msgstr "自定义"
 msgid "Wireless Backhaul"
 msgstr "无线回程"
 
-msgid "Creates a hidden WDS backhaul SSID on the main AP and a client uplink on sub APs. Sub APs with a working cable automatically pause the wireless uplink to avoid L2 loops. Saving restarts Wi-Fi briefly."
-msgstr "在主路由上创建一个隐藏的 WDS 回程 SSID，子路由以其作为上行客户端。插着网线的子路由会自动暂停无线回程以避免二层环路。保存后 Wi-Fi 会短暂重启。"
+msgid "WDS backhaul: the main AP runs an AP (WDS) interface and sub APs join as Client (WDS); both ends enable 4-address frames. Sub APs with a working cable automatically pause the wireless uplink to avoid L2 loops. Saving restarts Wi-Fi briefly."
+msgstr "WDS 回程：主路由运行 AP (WDS) 接口，子路由以客户端 (WDS) 接入，两端均启用 4 地址帧；子路由有线在位时自动暂停无线上行以避免二层环路。保存后 Wi-Fi 会短暂重启。"
 
 msgid "Enable wireless backhaul"
 msgstr "启用无线回程"
@@ -583,8 +583,8 @@ msgstr "relayd 回程：主路由运行隐藏 AP，子路由以客户端接入�
 msgid "This device has no usable wireless backhaul; use a wired uplink."
 msgstr "本机没有可用的无线回程方式，请使用有线回程。"
 
-msgid "Automatically picks WDS → Mesh → Relayd → Wired only based on runtime capabilities. Saving restarts Wi-Fi briefly."
-msgstr "根据运行时能力自动选择 WDS → Mesh → relayd → 仅有线。保存后 Wi-Fi 会短暂重启。"
+msgid "Automatically picks WDS → Relayd → Wired only based on runtime capabilities. Saving restarts Wi-Fi briefly."
+msgstr "根据运行时能力自动选择 WDS → relayd → 仅有线。保存后 Wi-Fi 会短暂重启。"
 
 msgid "No wireless radio detected; only wired backhaul is available."
 msgstr "未检测到无线网卡，仅支持有线回程。"
