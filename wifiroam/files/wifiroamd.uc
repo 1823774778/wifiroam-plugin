@@ -237,6 +237,7 @@ let appctl_track_macs, online_sample;
 let state = {
 	cfg: {},            // uci wifiroam
 	self: {},           // self system info
+	role_ready: true,   // 角色切换后的运行态初始化是否完成（前端据此刷新）
 	brdev: "br-lan",
 	peers: {},          // macnorm -> AP peer (hello + report merged)
 	discovered: {},     // macnorm -> unconfigured device seen
@@ -2398,8 +2399,15 @@ function diff_events(prev, cur, apname) {
 // ------------------------------------------------------------- UDP discovery
 function udp_send(obj) {
 	if (!udp_sock) return;
-	udp_sock.send(sprintf("%.J", obj), 0,
-		{ address: state.bcast ?? "255.255.255.255", port: UDP_PORT });
+	let data = sprintf("%.J", obj);
+	// 同时发 LAN 定向广播和受限广播：新设备可能以 WAN 口接在主路由
+	// 所在的网段（自身 LAN 是 192.168.1.1 等其它地址），只发本机 LAN
+	// 广播时主路由收不到；受限广播会走默认路由（通常是 WAN）。
+	let targets = {};
+	if (state.bcast) targets[state.bcast] = true;
+	targets["255.255.255.255"] = true;
+	for (let dst in targets)
+		udp_sock.send(data, 0, { address: dst, port: UDP_PORT });
 }
 
 function send_hello() {
@@ -2431,8 +2439,14 @@ function udp_rx() {
 			    (state.link?.cap_mac == mn ||
 			     (state.cfg.cap_ip != "" && msg.ip == state.cfg.cap_ip)))
 				uloop.timer(100, sap_leave_network);
+			// 配对要连的是报文实际来源地址，而不是对方自报的 LAN IP：
+			// 新设备常用 WAN 口接主路由，自报 LAN 可能是 192.168.1.1
+			// 或与主路由相同的 192.168.10.1，直接用它会连不到或连回自己。
+			let src_ip = peer.address ?? msg.ip;
+			if (src_ip == "0.0.0.0") src_ip = msg.ip;
 			state.discovered[mn] = {
-				mac: uc(msg.mac), ip: msg.ip ?? peer.address,
+				mac: uc(msg.mac), ip: src_ip,
+				lan_ip: msg.ip ?? null,
 				name: msg.name, model: msg.model,
 				nonce: msg.nonce, last_seen: time(),
 			};
@@ -3707,6 +3721,7 @@ function sap_rx(req) {
 // CAP 重置角色时也会通过 UDP 广播触发，leave 帧丢失也能跟随退出。
 sap_leave_network = function() {
 	if (state.cfg.role != "sap") return false;
+	state.role_ready = false;
 	push_event("unpaired", "", "");
 	apply_roam_local({ enabled: false, ssids: [], config_ver: 0 }, []);
 	state.cfg.role = "unconfigured";
@@ -3823,6 +3838,7 @@ function srv_rx(conn, req) {
 				req.reply({ ok: false, error: "bad_nonce" });
 				return 0;
 			}
+			state.role_ready = false;
 			state.cfg.token = args.token;
 			state.cfg.cap_ip = args.cap_ip ?? "";
 			state.cfg.role = "sap";
@@ -4318,7 +4334,9 @@ let api_obj = {
 				version: DAEMON_VERSION,
 				daemon_started: daemon_started,
 				kvr: applied_kvr(current_roam_cfg().ssids),
-				role: state.cfg.role, name: state.self.name,
+				role: state.cfg.role,
+				role_ready: state.role_ready != false,
+				name: state.self.name,
 				mac: state.self.mac, ip: state.self.ip,
 				cap_ip: state.cfg.cap_ip != "" ? state.cfg.cap_ip : state.cap_learned,
 				model: state.self.model, firmware: state.self.firmware,
@@ -4455,6 +4473,7 @@ let api_obj = {
 				return libubus.STATUS_INVALID_ARGUMENT;
 			if (r == "sap")
 				return { ok: false, error: "sap_via_pairing" };
+			state.role_ready = false;
 			let was_cap = state.cfg.role == "cap";
 			state.cfg.role = r;
 			if (r == "cap") ensure_token();
@@ -4761,8 +4780,8 @@ let api_obj = {
 			let out = [];
 			for (let mn, d in state.discovered)
 				push(out, {
-					mac: d.mac, ip: d.ip, name: d.name,
-					model: d.model, last_seen: d.last_seen,
+					mac: d.mac, ip: d.ip, lan_ip: d.lan_ip ?? null,
+					name: d.name, model: d.model, last_seen: d.last_seen,
 				});          // 不下发 nonce，配对所需凭据仅留在守护进程内
 			return { devices: out };
 		},
@@ -5238,6 +5257,7 @@ reconfigure = function() {
 // main() 里只在启动时执行且与角色相关的一次性初始化；否则必须重启
 // 守护进程才生效。
 apply_role_change = function() {
+	state.role_ready = false;
 	load_config();
 	let role = state.cfg.role;
 	detect_self();
@@ -5255,6 +5275,7 @@ apply_role_change = function() {
 			cmd_output("/etc/init.d/dnsmasq restart >/dev/null 2>&1");
 	}
 	reconfigure();
+	state.role_ready = true;
 };
 
 // 插件启用后按默认设置开启漫游：首次启动（从未保存过漫游配置）时，

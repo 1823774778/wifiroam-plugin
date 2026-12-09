@@ -801,6 +801,9 @@ return view.extend({
                         ? _('This device is now the main AP (CAP)')
                         : _('This device is now unconfigured'),
                 );
+                // 主动等待守护进程完成角色初始化后再刷新，
+                // 避免出现“设置成功但页面不刷新”或“刷新后连不上”
+                wr.reloadWhenReady();
             })
             .catch(function () {
                 wr.notify('danger', _('Failed') + ': ' + _('request rejected'));
@@ -898,7 +901,12 @@ return view.extend({
                 E('td', {}, d.name || '-'),
                 E('td', {}, d.model || '-'),
                 E('td', { style: 'font-family:monospace' }, d.mac || d.id || '-'),
-                E('td', {}, d.ip || '-'),
+                E('td', {}, [
+                    E('div', { style: 'font-family:monospace' }, d.ip || '-'),
+                    d.lan_ip && d.lan_ip !== d.ip
+                        ? E('div', { class: 'wr-hint' }, _('LAN') + ': ' + d.lan_ip)
+                        : null,
+                ]),
                 E('td', {}, wr.fmtAge(d.last_seen)),
                 E('td', {}, pairBtn),
             ]);

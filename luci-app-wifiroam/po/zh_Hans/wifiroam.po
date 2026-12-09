@@ -941,6 +941,9 @@ msgstr "AP 无效"
 msgid "Invalid MAC address"
 msgstr "MAC 地址无效"
 
+msgid "LAN"
+msgstr "局域网"
+
 msgid "Last Seen"
 msgstr "最后出现"
 

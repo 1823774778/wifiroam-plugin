@@ -32,7 +32,39 @@
     } catch (e) {}
 })();
 
+var statusRpc = rpc.declare({ object: 'wifiroam', method: 'status' });
 var lastRole = null;
+var reloadStarted = false;
+
+// 等守护进程把角色切换后的初始化做完（role_ready 为 true）再刷新页面，
+// 避免重置角色时刷新过早，新页面提示“无法连接 wifiroamd”。
+function reloadWhenReady() {
+    if (reloadStarted) return;
+    reloadStarted = true;
+    var tries = 0;
+    function attempt() {
+        statusRpc()
+            .then(function (st) {
+                if (st && st.role_ready !== false) {
+                    window.location.reload();
+                } else {
+                    retry();
+                }
+            })
+            .catch(retry);
+    }
+    function retry() {
+        tries++;
+        if (tries > 40) {
+            // 兜底：守护进程长时间不可达也刷新一次，避免页面卡死
+            window.location.reload();
+            return;
+        }
+        window.setTimeout(attempt, 500);
+    }
+    attempt();
+}
+
 // 角色变化（主 AP 重置 / 子 AP 配对或退出组网）后整页重建，
 // 让按角色构建的面板立即切换到新状态。
 function noteRole(role) {
@@ -43,9 +75,7 @@ function noteRole(role) {
     }
     if (lastRole === role) return;
     lastRole = role;
-    window.setTimeout(function () {
-        window.location.reload();
-    }, 600);
+    reloadWhenReady();
 }
 
 return baseclass.extend({
@@ -56,6 +86,7 @@ return baseclass.extend({
         });
     },
     CSS_VER: '20261209f',
+    reloadWhenReady: reloadWhenReady,
     // ubus: every daemon call goes through here (object 'wifiroam').
     call: function (method, args) {
         args = args || {};
