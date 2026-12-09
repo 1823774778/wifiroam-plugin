@@ -54,6 +54,10 @@ return view.extend({
                 return _('FT-capable encryption (WPA2-PSK/WPA3-SAE)') + ' — ' + (c.info || '');
             case 'role':
                 return _('This device is the main AP (CAP)') + ' — ' + (c.info || '');
+            case 'backhaul_mode':
+                return _('Wireless backhaul mode') + ' — ' + (c.info || '');
+            case 'backhaul_channel':
+                return _('Backhaul channel') + ' — ' + (c.info || '');
         }
         return c.id + ' — ' + (c.info || '');
     },
@@ -290,6 +294,7 @@ return view.extend({
         return wr
             .call('set_backhaul', {
                 enabled: e.bhEnable.checked,
+                mode: e.bhMode ? e.bhMode.value || 'auto' : 'auto',
                 ssid: ssid,
                 key: key,
                 device: e.bhDev.value || '',
@@ -298,7 +303,9 @@ return view.extend({
                 if (!res || !res.ok) {
                     wr.notify(
                         'danger',
-                        _('Apply failed') + ': ' + ((res && res.error) || _('request rejected')),
+                        _('Apply failed') +
+                            ': ' +
+                            ((res && (res.reason || res.error)) || _('request rejected')),
                     );
                     return;
                 }
@@ -345,6 +352,31 @@ return view.extend({
         var self = this;
         var src = (this.bh && this.bh.backhaul) || (this.st && this.st.backhaul) || {};
         var radios = (this.bh && this.bh.radios) || [];
+        var caps = (this.bh && this.bh.caps) || {};
+        var cc = caps.caps || {};
+        function capOk(m) {
+            return !!(cc[m] && cc[m].ok);
+        }
+        function capText(m) {
+            return (cc[m] && cc[m].reason) || _('Unavailable');
+        }
+        function autoMode() {
+            if (!caps.wireless) return 'wired_only';
+            if (capOk('mesh') && caps.combo && caps.combo.ap_plus_mesh) return 'mesh';
+            if (capOk('wds') && caps.combo && caps.combo.ap_plus_sta) return 'wds';
+            if (capOk('relayd') && caps.combo && caps.combo.ap_plus_sta) return 'relayd';
+            return 'wired_only';
+        }
+        function modeLabel(m) {
+            return (
+                {
+                    mesh: _('802.11s Mesh'),
+                    wds: _('WDS'),
+                    relayd: _('Relay (relayd)'),
+                    wired_only: _('Wired only'),
+                }[m] || m
+            );
+        }
         var bhEnable = E('input', { type: 'checkbox', class: 'wr-switch-input' });
         bhEnable.checked = !!src.enabled;
         var bhSsid = E('input', {
@@ -379,32 +411,77 @@ return view.extend({
             ),
         );
         bhDev.value = src.device || '';
+
+        var modeOpts = [ E('option', { value: 'auto' }, _('Auto (recommended)')) ];
+        ['mesh', 'wds', 'relayd'].forEach(function (m) {
+            var ok = capOk(m);
+            var attrs = { value: m };
+            if (!ok) attrs.disabled = 'disabled';
+            modeOpts.push(
+                E('option', attrs, modeLabel(m) + (ok ? '' : ' — ' + capText(m))),
+            );
+        });
+        var bhMode = E('select', { class: 'cbi-input-select' }, modeOpts);
+        var wanted = src.mode || 'auto';
+        if (wanted !== 'auto' && !capOk(wanted)) wanted = 'auto';
+        bhMode.value = wanted;
+
+        var descEl = E('div', { class: 'wr-hint' });
+        var modeHint = E('div', { class: 'wr-hint' });
+        function refreshMode() {
+            var m = bhMode.value;
+            var am = autoMode();
+            if (m === 'auto')
+                modeHint.textContent =
+                    _('Detected mode') + ': ' + modeLabel(am) +
+                    (cc[am] ? ' — ' + capText(am) : ' — ' + _('Wired backhaul only'));
+            else modeHint.textContent = capText(m);
+            var desc =
+                m === 'mesh'
+                    ? _('Mesh backhaul: both ends must use the same channel and subnet; 802.11r is supported; single-hop throughput is roughly halved.')
+                    : m === 'wds'
+                      ? _('Creates a hidden WDS backhaul SSID on the main AP and a client uplink on sub APs. Sub APs with a working cable automatically pause the wireless uplink to avoid L2 loops. Saving restarts Wi-Fi briefly.')
+                      : m === 'relayd'
+                        ? _('Relayd backhaul: the main AP runs a hidden AP, the sub AP joins as a client and relayd bridges the link at layer 2. Requires AP+STA concurrency.')
+                        : m === 'wired_only'
+                          ? _('This device has no usable wireless backhaul; use a wired uplink.')
+                          : _('Automatically picks Mesh → WDS → Relayd → Wired only based on runtime capabilities. Saving restarts Wi-Fi briefly.');
+            descEl.textContent = desc;
+        }
+        bhMode.addEventListener('change', refreshMode);
+        refreshMode();
+
         var saveBtn = E(
             'button',
             { class: 'btn cbi-button-positive', click: L.bind(this.applyBackhaul, this) },
             _('Save & Apply'),
         );
-        var panel = E('div', { class: 'cbi-section' }, [
-            E('h3', {}, _('Wireless Backhaul')),
-            E(
-                'div',
-                { class: 'wr-hint' },
-                _(
-                    'Creates a hidden WDS backhaul SSID on the main AP and a client uplink on sub APs. ' +
-                        'Sub APs with a working cable automatically pause the wireless uplink to avoid L2 loops. ' +
-                        'Saving restarts Wi-Fi briefly.',
-                ),
-            ),
+        var rowsEl = E('div', {}, [
             E('div', { class: 'wr-form-row' }, [
                 E('label', {}, [bhEnable, ' ', _('Enable wireless backhaul')]),
+            ]),
+            E('div', { class: 'wr-form-row' }, [
+                E('label', {}, _('Backhaul mode')),
+                bhMode,
+                modeHint,
             ]),
             E('div', { class: 'wr-form-row' }, [E('label', {}, _('Backhaul SSID')), bhSsid]),
             E('div', { class: 'wr-form-row' }, [E('label', {}, _('Backhaul key')), bhKey]),
             E('div', { class: 'wr-form-row' }, [E('label', {}, _('Backhaul radio')), bhDev]),
             isCap ? E('div', {}, [saveBtn]) : '',
         ]);
+        var panel = E('div', { class: 'cbi-section' }, [
+            E('h3', {}, _('Wireless Backhaul')),
+            descEl,
+            rowsEl,
+        ]);
+        if (caps.wireless === false) {
+            rowsEl.style.display = 'none';
+            descEl.textContent = _('No wireless radio detected; only wired backhaul is available.');
+        }
         this.els = this.els || {};
         this.els.bhEnable = bhEnable;
+        this.els.bhMode = bhMode;
         this.els.bhSsid = bhSsid;
         this.els.bhKey = bhKey;
         this.els.bhDev = bhDev;

@@ -32,6 +32,8 @@ const STEER_COOLDOWN = 60;  // s 同一终端两次 BSS Transition 引导的最�
 const MIN_STEER_ASSOC = 20; // s 终端入网后至少稳定这么久才允许被引导
 const BACKHAUL_SECTION = "wifiroam_bh";
 const BACKHAUL_DEFAULT_SSID = "wifiroam-bh";
+const BACKHAUL_CAPS_PATH = ALIAS_DIR + "/caps.json";
+const BACKHAUL_MODES = [ "auto", "mesh", "wds", "relayd" ];
 
 // 终端历史、固定 AP、定时断网
 const DEVICES_PATH = ALIAS_DIR + "/devices.json";
@@ -228,7 +230,7 @@ let udp_sock;           // discovery socket
 let tcp_srv;            // sync listen socket
 
 // 前向声明：ucode 单遍编译不提升函数声明，使用点必须晚于绑定点
-let sap_report, push_aliases_to, push_roam_to, push_backhaul_to, push_offload_to, push_wifi_to, push_guest_to, apply_result_update, apply_backhaul_result_update, apply_wifi_result_update, apply_guest_result_update, ensure_token, reconfigure, conn_close, leave_all_peers, apply_role_change, sap_leave_network, relay_mode_apply, appctl_dpi_daemon, roam_default_init;
+let sap_report, push_aliases_to, push_roam_to, push_backhaul_to, push_offload_to, push_wifi_to, push_guest_to, apply_result_update, apply_backhaul_result_update, apply_wifi_result_update, apply_guest_result_update, ensure_token, reconfigure, conn_close, leave_all_peers, apply_role_change, sap_leave_network, relay_mode_apply, appctl_dpi_daemon, roam_default_init, backhaul_selfcheck;
 // 访客网络：前向声明后置赋值函数（ucode 不提升函数声明）
 let guest_port_sync, guest_after_reload, apply_guest_local, guest_save_local, guest_tick;
 // 需要 local_clients()，只能在它之后绑定
@@ -430,6 +432,16 @@ function roam_sig(r) {
 		r.rssi_threshold ?? rssi_preset(r.rssi_profile)));
 }
 
+function backhaul_migrate() {
+	let cur = uci.cursor();
+	cur.load("wifiroam");
+	if (cur.get("wifiroam", "backhaul") == null) return;
+	if (cur.get("wifiroam", "backhaul", "mode") != null) return;
+	cur.set("wifiroam", "backhaul", "mode", "auto");
+	cur.commit("wifiroam");
+	log("migrated backhaul mode to auto");
+}
+
 function current_backhaul_cfg() {
 	let cur = uci.cursor();
 	cur.load("wifiroam");
@@ -438,6 +450,10 @@ function current_backhaul_cfg() {
 		ssid: cur.get("wifiroam", "backhaul", "ssid") ?? BACKHAUL_DEFAULT_SSID,
 		key: cur.get("wifiroam", "backhaul", "key") ?? "",
 		device: cur.get("wifiroam", "backhaul", "device") ?? "",
+		mode: cur.get("wifiroam", "backhaul", "mode") ?? "auto",
+		active_mode: cur.get("wifiroam", "backhaul", "active_mode") ?? "",
+		channel: cur.get("wifiroam", "backhaul", "channel") ?? "",
+		band: cur.get("wifiroam", "backhaul", "band") ?? "",
 		config_ver: int(cur.get("wifiroam", "backhaul", "config_ver") ?? "0"),
 	};
 }
@@ -1461,6 +1477,8 @@ function self_info() {
 		role: state.cfg.role, uptime: self_uptime(),
 		ifaces: state.self.ifaces ?? {},
 		wifi: wifi_ifaces(), uplink: detect_uplink(),
+		bh_mode: current_backhaul_cfg().active_mode,
+		bh_channel: current_backhaul_cfg().channel,
 	};
 }
 
@@ -3453,51 +3471,537 @@ function ethernet_uplink_port() {
 	return null;
 }
 
+// ---- wireless backhaul capability probing -------------------------
+function caps_kernel() {
+	return trim(fs.readfile("/proc/sys/kernel/osrelease") ?? "");
+}
+
+function caps_wpad_mesh() {
+	let out = "";
+	if (fs.access("/usr/bin/apk") || fs.access("/sbin/apk"))
+		out = cmd_output("apk list --installed 2>/dev/null | awk '{print $1}'");
+	if (out == "")
+		out = cmd_output("opkg list-installed 2>/dev/null | awk '{print $1}'");
+	let full = false;
+	for (let line in split(out, "\n")) {
+		let n = trim(line);
+		if (!match(n, /^wpad/) || match(n, /basic/)) continue;
+		if (match(n, /mesh/) || n == "wpad" ||
+		    match(n, /^wpad-(openssl|wolfssl|mbedtls)$/))
+			full = true;
+	}
+	return full;
+}
+
+function caps_driver(iface) {
+	let p = trim(cmd_output(sprintf(
+		"readlink -f /sys/class/net/%s/device/driver 2>/dev/null", iface)));
+	if (p != "") {
+		let parts = split(p, "/");
+		return parts[length(parts) - 1];
+	}
+	return trim(cmd_output(sprintf(
+		"ethtool -i %s 2>/dev/null | awk '/^driver:/{print $2}'", iface)));
+}
+
+function caps_iw_ifaces() {
+	let out = cmd_output("iw dev 2>/dev/null");
+	let phy = "", list = [], cur = null;
+	for (let line in split(out, "\n")) {
+		let t = trim(line);
+		let m = match(t, /^phy#([0-9]+)$/);
+		if (m) { phy = "phy" + m[1]; continue; }
+		let im = match(t, /^Interface\s+(\S+)$/);
+		if (im) {
+			cur = { name: im[1], phy, channel: null, freq: null, type: "" };
+			push(list, cur);
+			continue;
+		}
+		if (!cur) continue;
+		if (substr(t, 0, 5) == "type ") { cur.type = lc(trim(substr(t, 5))); continue; }
+		let cm = match(t, /^channel\s+([0-9]+)\s+\(([0-9]+)\s+MHz\)/);
+		if (cm) { cur.channel = int(cm[1]); cur.freq = int(cm[2]); }
+	}
+	return list;
+}
+
+function caps_iw_phys() {
+	let out = cmd_output("iw phy 2>/dev/null");
+	let list = [], cur = null, section = "", band = null;
+	for (let line in split(out, "\n")) {
+		let t = trim(line);
+		let m = match(t, /^Wiphy\s+(phy[0-9]+)$/);
+		if (m) {
+			cur = { phy: m[1], modes: [], combos: [], bands: [] };
+			push(list, cur);
+			section = ""; band = null;
+			continue;
+		}
+		if (!cur) continue;
+		if (t == "Supported interface modes:") { section = "modes"; continue; }
+		if (t == "valid interface combinations:") { section = "combo"; continue; }
+		if (match(t, /^Band\s+[0-9]+:/)) {
+			band = { freq: 0 };
+			push(cur.bands, band);
+			section = "band";
+			continue;
+		}
+		if (substr(t, 0, 2) == "* ") {
+			if (section == "modes") {
+				push(cur.modes, lc(trim(substr(t, 2))));
+				continue;
+			}
+			if (section == "combo") {
+				push(cur.combos, t);
+				continue;
+			}
+		}
+		if (section == "band" && band && !band.freq) {
+			let fm = match(t, /([0-9]{4,5})\s+MHz/);
+			if (fm) band.freq = int(fm[1]);
+		}
+	}
+	for (let p in list) {
+		let bands = [];
+		for (let b in p.bands) {
+			let f = b.freq;
+			if (!f) continue;
+			let name = f < 3000 ? "2g" : (f < 5900 ? "5g" : "6g");
+			if (index(bands, name) < 0) push(bands, name);
+		}
+		p.bands = bands;
+	}
+	return list;
+}
+
+function caps_combo_info(combos) {
+	let info = { ap_plus_mesh: false, ap_plus_sta: false,
+	             max_ifaces: 0, diff_channel: false };
+	for (let line in combos) {
+		let s = lc(line);
+		let has_ap = index(s, "ap") >= 0;
+		if (has_ap && index(s, "mesh point") >= 0) info.ap_plus_mesh = true;
+		if (has_ap && index(s, "managed") >= 0) info.ap_plus_sta = true;
+		let total = match(s, /total\s*<=\s*([0-9]+)/);
+		if (total && int(total[1]) > info.max_ifaces) info.max_ifaces = int(total[1]);
+		let ch = match(s, /#channels\s*<=\s*([0-9]+)/);
+		if (ch && int(ch[1]) > 1) info.diff_channel = true;
+	}
+	return info;
+}
+
+function caps_signature(ifaces, phys) {
+	let parts = [ caps_kernel() ];
+	for (let i in ifaces) push(parts, i.name + ":" + caps_driver(i.name));
+	for (let p in phys) push(parts, p.phy);
+	sort(parts);
+	return join("|", parts);
+}
+
+// 无需运行 iw 的轻量驱动签名，用于缓存失效判断
+function caps_sys_driver_sig() {
+	let parts = [];
+	for (let p in fs.glob("/sys/class/net/*/device/driver")) {
+		let link = "";
+		try { link = fs.readlink(p) ?? ""; } catch (e) {}
+		push(parts, p + "=" + link);
+	}
+	sort(parts);
+	return join("|", parts);
+}
+
+function backhaul_caps(force) {
+	let kernel = caps_kernel();
+	let sys_sig = caps_sys_driver_sig();
+	if (!force) {
+		try {
+			let cached = json(fs.readfile(BACKHAUL_CAPS_PATH) ?? "null");
+			if (type(cached) == "object" && cached.kernel == kernel &&
+			    cached.sys_sig == sys_sig) {
+				let valid = true;
+				for (let phy in cached.phy_ids ?? [])
+					if (!fs.access("/sys/class/ieee80211/" + phy))
+						valid = false;
+				if (valid) return cached;
+			}
+		} catch (e) {}
+	}
+	let ifaces = caps_iw_ifaces();
+	let phys = caps_iw_phys();
+	let sig = caps_signature(ifaces, phys);
+	let caps = {
+		model: state.self.model ?? "OpenWrt",
+		driver: "", phy_ids: [], radios: [], wireless: false,
+		caps: {
+			mesh: { ok: false, reason: "未检测到无线网卡" },
+			wds: { ok: false, reason: "未检测到无线网卡" },
+			relayd: { ok: false, reason: "未检测到无线网卡" },
+		},
+		combo: { ap_plus_mesh: false, ap_plus_sta: false },
+		ts: time(), kernel, sig, sys_sig,
+	};
+	if (!length(fs.glob("/sys/class/ieee80211/*"))) {
+		fs.mkdir(ALIAS_DIR);
+		fs.writefile(BACKHAUL_CAPS_PATH, sprintf("%J", caps));
+		return caps;
+	}
+	caps.wireless = true;
+	if (!length(phys)) {
+		let reason = "无法读取无线 PHY 能力（iw 不可用）";
+		caps.caps = {
+			mesh: { ok: false, reason },
+			wds: { ok: false, reason },
+			relayd: { ok: false, reason },
+		};
+		fs.mkdir(ALIAS_DIR);
+		fs.writefile(BACKHAUL_CAPS_PATH, sprintf("%J", caps));
+		return caps;
+	}
+	let drivers = {};
+	for (let i in ifaces) {
+		let d = caps_driver(i.name);
+		if (d != "") drivers[d] = true;
+	}
+	caps.driver = join(",", keys(drivers));
+	let has_mesh_point = false, has_apvlan = false;
+	for (let p in phys) {
+		push(caps.phy_ids, p.phy);
+		if (index(p.modes, "mesh point") >= 0) has_mesh_point = true;
+		if (index(p.modes, "ap/vlan") >= 0) has_apvlan = true;
+		let ci = caps_combo_info(p.combos);
+		if (ci.ap_plus_mesh) caps.combo.ap_plus_mesh = true;
+		if (ci.ap_plus_sta) caps.combo.ap_plus_sta = true;
+		let names = [];
+		for (let i in ifaces)
+			if (i.phy == p.phy) push(names, i.name);
+		push(caps.radios, {
+			phy: p.phy, band: join(",", p.bands), ifaces: names,
+			max_interfaces: ci.max_ifaces, allow_diff_channel: ci.diff_channel,
+		});
+	}
+	let wpad_mesh = caps_wpad_mesh();
+	if (!has_mesh_point)
+		caps.caps.mesh = { ok: false, reason: "驱动未声明 mesh point 接口" };
+	else if (!wpad_mesh)
+		caps.caps.mesh = { ok: false, reason: "wpad 未包含 mesh 支持" };
+	else if (!caps.combo.ap_plus_mesh)
+		caps.caps.mesh = { ok: false, reason: "接口组合不支持 AP+mesh 并发" };
+	else
+		caps.caps.mesh = { ok: true, reason: "支持 802.11s" };
+
+	if (!has_apvlan)
+		caps.caps.wds = { ok: false, reason: "驱动未声明 AP/VLAN 接口" };
+	else if (!caps.combo.ap_plus_sta)
+		caps.caps.wds = { ok: false, reason: "接口组合不支持 AP+STA 并发" };
+	else
+		caps.caps.wds = { ok: true, reason: "支持 WDS（AP/VLAN + 运行时自检）" };
+
+	let relayd_bin = fs.access("/etc/init.d/relayd") ||
+	                 fs.access("/usr/sbin/relayd");
+	let relayd_cfg = fs.access("/etc/config/relayd");
+	if (!relayd_bin)
+		caps.caps.relayd = { ok: false, reason: "未检测到 relayd" };
+	else if (!relayd_cfg)
+		caps.caps.relayd = { ok: false, reason: "未检测到 relayd 配置模板" };
+	else if (!caps.combo.ap_plus_sta)
+		caps.caps.relayd = { ok: false, reason: "接口组合不支持 AP+STA 并发" };
+	else
+		caps.caps.relayd = { ok: true, reason: "relayd 可用" };
+
+	fs.mkdir(ALIAS_DIR);
+	fs.writefile(BACKHAUL_CAPS_PATH, sprintf("%J", caps));
+	return caps;
+}
+
+function backhaul_caps_mark(mode, reason) {
+	let caps = backhaul_caps(false);
+	if (caps.caps && type(caps.caps[mode]) == "object") {
+		caps.caps[mode].ok = false;
+		caps.caps[mode].reason = reason;
+		fs.mkdir(ALIAS_DIR);
+		fs.writefile(BACKHAUL_CAPS_PATH, sprintf("%J", caps));
+	}
+}
+
+function backhaul_mode_ok(caps, mode) {
+	if (mode == "wired_only") return true;
+	if (mode == "mesh") return caps.caps.mesh.ok && caps.combo.ap_plus_mesh;
+	if (mode == "wds") return caps.caps.wds.ok && caps.combo.ap_plus_sta;
+	if (mode == "relayd") return caps.caps.relayd.ok && caps.combo.ap_plus_sta;
+	return false;
+}
+
+function select_backhaul_mode(caps, requested) {
+	if (!caps.wireless) return "wired_only";
+	if (requested && requested != "auto") {
+		return backhaul_mode_ok(caps, requested) ? requested : null;
+	}
+	for (let m in [ "mesh", "wds", "relayd" ])
+		if (backhaul_mode_ok(caps, m)) return m;
+	return "wired_only";
+}
+
+function pick_backhaul_radio(bh, role) {
+	let cur = uci.cursor();
+	cur.load("wireless");
+	let used = {};
+	cur.foreach("wireless", "wifi-iface", function(s) {
+		if (s[".name"] == BACKHAUL_SECTION) return;
+		if (s.mode && s.mode != "ap") return;
+		if (s.wifiroam_guest == "1") return;
+		if (s.device) used[s.device] = true;
+	});
+	let enabled = [];
+	for (let r in wifi_radios()) if (!r.disabled) push(enabled, r);
+	if (role == "cap" && (bh.device ?? "") != "")
+		for (let r in enabled)
+			if (r.name == bh.device) return r;
+	if (role == "sap" && (bh.band ?? "") != "") {
+		for (let r in enabled)
+			if (r.band == bh.band) return r;
+		return null;
+	}
+	for (let r in enabled) if (!used[r.name]) return r;
+	for (let r in enabled) if (r.band == "5g") return r;
+	return enabled[0] ?? null;
+}
+
+function backhaul_channel(dev, band, role, bh) {
+	let cur = uci.cursor();
+	cur.load("wireless");
+	let existed = cur.get("wireless", dev, "channel");
+	if (role == "sap" && (bh.channel ?? "") != "") return bh.channel;
+	if (existed != null && match("" + existed, /^[0-9]+$/)) return "" + existed;
+	if ((bh.channel ?? "") != "") return bh.channel;
+	if (band == "2g") return "6";
+	if (band == "6g") return "37";
+	return "36";
+}
+
+function backhaul_ifname() {
+	let st = ubusc.call("network.wireless", "status") ?? {};
+	for (let rname, r in st)
+		for (let i, ifc in r.interfaces ?? {})
+			if (ifc.section == BACKHAUL_SECTION) return ifc.ifname;
+	return "";
+}
+
+function backhaul_relay_cleanup(cur) {
+	let nc = uci.cursor();
+	nc.load("network");
+	if (nc.get("network", "wifiroam_bh") != null) {
+		nc.delete("network", "wifiroam_bh");
+		nc.commit("network");
+	}
+	let rc = uci.cursor();
+	rc.load("relayd");
+	let sid = null;
+	rc.foreach("relayd", "relay", function(s) {
+		if (sid == null) sid = s[".name"];
+		if (s.master == "wifiroam_bh" && s.enabled != "0")
+			rc.set("relayd", s[".name"], "enabled", "0");
+	});
+	if (sid != null) rc.commit("relayd");
+}
+
 function apply_backhaul_local(bh, role) {
+	let requested = bh.mode ?? "auto";
+	let caps = backhaul_caps(false);
+	let mode = requested;
+	if (mode == "auto") {
+		if (role == "sap" && (bh.active_mode ?? "") != "")
+			mode = bh.active_mode;
+		else
+			mode = select_backhaul_mode(caps, "auto") ?? "wired_only";
+	} else if (mode != "wired_only" && !backhaul_mode_ok(caps, mode))
+		return { ok: false, error: "mode_unavailable",
+		         reason: (caps.caps[mode] && caps.caps[mode].reason) || "" };
+	if (mode == "relayd" && role == "sap" && !fs.access("/etc/config/relayd"))
+		return { ok: false, error: "relayd_template",
+		         reason: "未检测到 relayd 配置模板" };
+
 	let cur = uci.cursor();
 	cur.load("wireless");
 	let exists = cur.get("wireless", BACKHAUL_SECTION) != null;
+	let ver = bh.config_ver ?? 0;
+	let dev = null, band = "", ch = "";
 
-	if (bh.enabled && (bh.ssid ?? "") != "" && (bh.key ?? "") != "") {
-		let dev = pick_radio(role == "cap" ? (bh.device ?? "") : "");
-		if (!dev) return { ok: false, error: "no_radio" };
-		cur.set("wireless", BACKHAUL_SECTION, "device", dev);
-		cur.set("wireless", BACKHAUL_SECTION, "mode", role == "cap" ? "ap" : "sta");
-		cur.set("wireless", BACKHAUL_SECTION, "ssid", bh.ssid);
-		cur.set("wireless", BACKHAUL_SECTION, "encryption", "psk2+ccmp");
-		cur.set("wireless", BACKHAUL_SECTION, "key", bh.key);
-		cur.set("wireless", BACKHAUL_SECTION, "network", "lan");
-		cur.set("wireless", BACKHAUL_SECTION, "wds", "1");
-		if (role == "cap") {
-			cur.set("wireless", BACKHAUL_SECTION, "hidden", "1");
-			cur.set("wireless", BACKHAUL_SECTION, "disabled", "0");
-		} else {
-			cur.delete("wireless", BACKHAUL_SECTION, "hidden");
-			cur.set("wireless", BACKHAUL_SECTION, "disabled",
-				ethernet_uplink_port() ? "1" : "0");
+	if (bh.enabled && mode != "wired_only" &&
+	    (bh.ssid ?? "") != "" && (bh.key ?? "") != "") {
+		let radio = pick_backhaul_radio(bh, role);
+		if (!radio) return { ok: false, error: "no_radio" };
+		dev = radio.name;
+		band = radio.band;
+		ch = backhaul_channel(dev, band, role, bh);
+		if (mode == "mesh" && ch == "")
+			return { ok: false, error: "no_channel" };
+	}
+
+	// 切换前清掉所有模式遗留字段，避免 mesh/wds/relayd 互相污染
+	for (let k in [ "device", "mode", "ssid", "mesh_id", "mesh_fwding",
+	                "encryption", "key", "network", "wds", "hidden",
+	                "disabled", "ifname" ])
+		if (exists) cur.delete("wireless", BACKHAUL_SECTION, k);
+
+	let ok = true;
+	if (!bh.enabled || mode == "wired_only") {
+		if (exists) cur.delete("wireless", BACKHAUL_SECTION);
+		backhaul_relay_cleanup(cur);
+	} else {
+		if (!exists) {
+			if (!cur.set("wireless", BACKHAUL_SECTION, "wifi-iface"))
+				return { ok: false, error: "wireless_failed" };
+			exists = true;
 		}
-	} else if (exists) {
-		cur.delete("wireless", BACKHAUL_SECTION);
+		cur.set("wireless", BACKHAUL_SECTION, "device", dev);
+		if (mode == "mesh") {
+			cur.set("wireless", BACKHAUL_SECTION, "mode", "mesh");
+			cur.set("wireless", BACKHAUL_SECTION, "mesh_id", bh.ssid);
+			cur.set("wireless", BACKHAUL_SECTION, "mesh_fwding", "1");
+			cur.set("wireless", BACKHAUL_SECTION, "encryption", "psk2+ccmp");
+			cur.set("wireless", BACKHAUL_SECTION, "key", bh.key);
+			cur.set("wireless", BACKHAUL_SECTION, "network", "lan");
+			cur.set("wireless", dev, "channel", ch);
+			cur.set("wireless", dev, "disabled", "0");
+		} else if (mode == "wds") {
+			cur.set("wireless", BACKHAUL_SECTION, "mode",
+				role == "cap" ? "ap" : "sta");
+			cur.set("wireless", BACKHAUL_SECTION, "ssid", bh.ssid);
+			cur.set("wireless", BACKHAUL_SECTION, "encryption", "psk2+ccmp");
+			cur.set("wireless", BACKHAUL_SECTION, "key", bh.key);
+			cur.set("wireless", BACKHAUL_SECTION, "network", "lan");
+			cur.set("wireless", BACKHAUL_SECTION, "wds", "1");
+			if (role == "cap")
+				cur.set("wireless", BACKHAUL_SECTION, "hidden", "1");
+		} else if (mode == "relayd") {
+			cur.set("wireless", BACKHAUL_SECTION, "mode",
+				role == "cap" ? "ap" : "sta");
+			cur.set("wireless", BACKHAUL_SECTION, "ssid", bh.ssid);
+			cur.set("wireless", BACKHAUL_SECTION, "encryption", "psk2+ccmp");
+			cur.set("wireless", BACKHAUL_SECTION, "key", bh.key);
+			if (role == "cap") {
+				cur.set("wireless", BACKHAUL_SECTION, "network", "lan");
+				cur.set("wireless", BACKHAUL_SECTION, "hidden", "1");
+			} else {
+				cur.set("wireless", BACKHAUL_SECTION, "network", "wifiroam_bh");
+				let nc = uci.cursor();
+				nc.load("network");
+				if (nc.get("network", "wifiroam_bh") == null &&
+				    !nc.set("network", "wifiroam_bh", "interface")) {
+					ok = false;
+				} else {
+					nc.set("network", "wifiroam_bh", "proto", "none");
+					nc.commit("network");
+				}
+				let rc = uci.cursor();
+				rc.load("relayd");
+				let rsid = null;
+				rc.foreach("relayd", "relay", function(s) {
+					if (rsid == null) rsid = s[".name"];
+				});
+				if (rsid == null) {
+					ok = false;
+				} else {
+					rc.set("relayd", rsid, "enabled", "1");
+					rc.set("relayd", rsid, "local", "lan");
+					rc.set("relayd", rsid, "master", "wifiroam_bh");
+					rc.commit("relayd");
+				}
+			}
+		}
+		if (ok) {
+			if (role == "cap")
+				cur.set("wireless", BACKHAUL_SECTION, "disabled", "0");
+			else
+				cur.set("wireless", BACKHAUL_SECTION, "disabled",
+					ethernet_uplink_port() ? "1" : "0");
+		}
 	}
 	cur.commit("wireless");
 
-	let ver = bh.config_ver ?? 0;
 	let wc = uci.cursor();
 	wc.load("wifiroam");
 	wc.set("wifiroam", "backhaul", "enabled", bh.enabled ? "1" : "0");
+	wc.set("wifiroam", "backhaul", "mode", requested);
+	wc.set("wifiroam", "backhaul", "active_mode", mode);
 	wc.set("wifiroam", "backhaul", "ssid", bh.ssid ?? BACKHAUL_DEFAULT_SSID);
 	wc.set("wifiroam", "backhaul", "key", bh.key ?? "");
-	wc.set("wifiroam", "backhaul", "device", bh.device ?? "");
+	wc.set("wifiroam", "backhaul", "device",
+		dev != null ? dev : (bh.device ?? ""));
+	wc.set("wifiroam", "backhaul", "channel", mode == "mesh" ? ch : "");
+	wc.set("wifiroam", "backhaul", "band", mode == "mesh" ? band : "");
 	wc.set("wifiroam", "backhaul", "config_ver", "" + ver);
 	wc.commit("wifiroam");
 	state.backhaul_ver_applied = ver;
 
-	uloop.process("/sbin/wifi", [ "reload" ], null,
-		function(res) { log("backhaul wifi reload rc=" + res); });
+	uloop.process("/sbin/wifi", [ "reload" ], null, function(res) {
+		log("backhaul wifi reload rc=" + res);
+		if (mode == "relayd")
+			uloop.process("/etc/init.d/relayd", [ "restart" ], null,
+				function(rc) { log("relayd restart rc=" + rc); });
+		uloop.timer(3000, function() {
+			backhaul_selfcheck(mode, ver, role, 0);
+		});
+	});
 	push_event("backhaul_apply", "",
-		sprintf("ver=%d %s", ver, bh.enabled ? "wireless" : "off"));
-	return { ok: true, ver };
+		sprintf("ver=%d %s%s", ver, mode,
+		        mode == "mesh" ? " ch=" + ch : ""));
+	return { ok: ok, ver, mode, channel: ch, band,
+	         fallback: mode != requested, error: ok ? null : "relayd_template" };
 }
+
+// 应用后自检：失败则标记该模式不可用，CAP 自动切换下一个候选并重新下发
+backhaul_selfcheck = function(mode, ver, role, tries) {
+	if (mode == "wired_only") return;
+	// 没有已认证成员时无法验证链路，避免把单机场景误判为失败
+	let has_peer = false;
+	for (let mn, p in state.peers)
+		if (p.authed) has_peer = true;
+	if (!has_peer) return;
+	let ifname = backhaul_ifname();
+	let ok = false;
+	if (mode == "mesh") {
+		ok = ifname != "" &&
+		     trim(cmd_output(sprintf("iw dev %s station dump 2>/dev/null", ifname))) != "";
+	} else if (mode == "wds" || mode == "relayd") {
+		let link = ifname != "" ?
+			cmd_output(sprintf("iw dev %s link 2>/dev/null", ifname)) : "";
+		let st = ifname != "" ?
+			trim(cmd_output(sprintf("iw dev %s station dump 2>/dev/null", ifname))) : "";
+		ok = index(link, "Connected to") >= 0 || st != "";
+		if (mode == "relayd")
+			ok = ok && trim(cmd_output("pidof relayd 2>/dev/null")) != "";
+	} else ok = true;
+	if (ok) {
+		log(sprintf("backhaul selfcheck ok: %s", mode));
+		push_event("backhaul_selfcheck", "", sprintf("%s ok", mode));
+		return;
+	}
+	if (tries < 6) {
+		uloop.timer(5000, function() {
+			backhaul_selfcheck(mode, ver, role, tries + 1);
+		});
+		return;
+	}
+	let reason = sprintf("运行时自检失败（%s）", mode);
+	backhaul_caps_mark(mode, reason);
+	log("backhaul selfcheck failed: " + mode);
+	push_event("backhaul_fallback", "",
+		sprintf("%s failed: %s", mode, reason));
+	if (role != "cap") return;
+	let caps = backhaul_caps(false);
+	let next = select_backhaul_mode(caps, "auto");
+	if (next == mode || next == "wired_only") return;
+	let bh = current_backhaul_cfg();
+	bh.mode = "auto";
+	bh.active_mode = next;
+	bh.config_ver = (bh.config_ver ?? 0) + 1;
+	apply_backhaul_local(bh, "cap");
+	push_event("backhaul_apply", "",
+		sprintf("fallback %s -> %s", mode, next));
+	for (let mn, p in state.peers)
+		if (p.authed) push_backhaul_to(mn);
+};
 
 // SAP 侧：有线/无线回程互斥。网线在位时 STA 保持 disabled，拔线后自动启用；
 // 重新插回网线则暂停 STA，避免二层环路。
@@ -3608,6 +4112,28 @@ function precheck() {
 			info: sprintf("%s: %s", g.ssid, join(",", g.encryptions)) });
 	}
 	push(checks, { id: "role", ok: state.cfg.role == "cap", info: state.cfg.role });
+
+	// 回程方式与本机能力/接口组合是否匹配
+	let bhc = current_backhaul_cfg();
+	if (bhc.enabled) {
+		let bcaps = backhaul_caps(false);
+		let bmode = bhc.mode == "auto"
+			? (select_backhaul_mode(bcaps, "auto") ?? "wired_only")
+			: bhc.mode;
+		let bcp = bmode != "wired_only" && bcaps.caps[bmode];
+		push(checks, { id: "backhaul_mode", ok: bmode != "wired_only" && !!bcp && bcp.ok,
+			info: sprintf("%s — %s", bmode, bcp ? bcp.reason : "未检测到无线网卡") });
+		if (bmode == "mesh") {
+			let ch = bhc.channel;
+			let diff = false;
+			for (let mn, p in state.peers)
+				if (p.authed && p.info?.bh_channel && ch != "" &&
+				    ("" + p.info.bh_channel) != ch)
+					diff = true;
+			push(checks, { id: "backhaul_channel", ok: !diff,
+				info: ch != "" ? ch : "auto" });
+		}
+	}
 
 	// 成员 AP 概览：让"开启前检查"能直接看出子路由上报的 SSID/频段是否正确，
 	// 而不是只显示一个汇总计数
@@ -3960,6 +4486,15 @@ function srv_rx(conn, req) {
 				push_guest_to(mn, ga);
 			if (state.cfg.role == "cap")
 				push_offload_to(mn);
+			if (state.cfg.role == "cap") {
+				let bhc = current_backhaul_cfg();
+				if (bhc.enabled && bhc.active_mode &&
+				    bhc.active_mode != "wired_only")
+					uloop.timer(8000, function() {
+						backhaul_selfcheck(bhc.active_mode,
+							bhc.config_ver, "cap", 0);
+					});
+			}
 			return 0;
 		}
 		return 0;
@@ -4640,6 +5175,7 @@ let api_obj = {
 			return {
 				backhaul: current_backhaul_cfg(),
 				radios: wifi_radios(),
+				caps: backhaul_caps(false),
 				self: { mac: state.self.mac, name: state.self.name },
 			};
 		},
@@ -4797,12 +5333,19 @@ let api_obj = {
 	set_backhaul: {
 		args: {
 			ubus_rpc_session: "", enabled: false,
-			ssid: "", key: "", device: "",
+			ssid: "", key: "", device: "", mode: "",
 		},
 		call: function(req) {
 			let a = req.args;
 			if (state.cfg.role != "cap")
 				return { ok: false, error: "not_cap" };
+			let mode = a.mode ?? "auto";
+			if (index(BACKHAUL_MODES, mode) < 0) mode = "auto";
+			let caps = backhaul_caps(false);
+			if (a.enabled && mode != "auto" &&
+			    !backhaul_mode_ok(caps, mode))
+				return { ok: false, error: "mode_unavailable",
+				         reason: (caps.caps[mode] && caps.caps[mode].reason) || "" };
 			let prev = current_backhaul_cfg();
 			let ssid = (a.ssid ?? "") != "" ? a.ssid : BACKHAUL_DEFAULT_SSID;
 			let key = a.key ?? "";
@@ -4813,6 +5356,7 @@ let api_obj = {
 			let cur = uci.cursor();
 			cur.load("wifiroam");
 			cur.set("wifiroam", "backhaul", "enabled", a.enabled ? "1" : "0");
+			cur.set("wifiroam", "backhaul", "mode", mode);
 			cur.set("wifiroam", "backhaul", "ssid", ssid);
 			cur.set("wifiroam", "backhaul", "key", key);
 			cur.set("wifiroam", "backhaul", "device", a.device ?? "");
@@ -4823,7 +5367,8 @@ let api_obj = {
 			let results = [];
 			let lr = apply_backhaul_local(bh, "cap");
 			push(results, { ap: state.self.mac, name: state.self.name,
-			                ok: lr.ok, ver: lr.ver, error: lr.error ?? null });
+			                ok: lr.ok, ver: lr.ver, error: lr.error ?? null,
+			                mode: lr.mode ?? "", channel: lr.channel ?? "" });
 			state.last_backhaul = { ts: time(), ver, results };
 			for (let mn, p in state.peers) {
 				if (!p.authed) continue;
@@ -5697,6 +6242,7 @@ function main() {
 	load_config();
 	alias_load();
 	devlist_load();
+	backhaul_migrate();
 	detect_self();
 	pair_firewall_sync();
 	// 建规则要用到本机接口/网桥信息，必须放在 detect_self 之后
