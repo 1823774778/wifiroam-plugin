@@ -929,6 +929,9 @@ msgstr "魔术包发送失败"
 msgid "Forced reconnect"
 msgstr "强制重连"
 
+msgid "For devices with blocked apps: drop QUIC (UDP 443) to force TCP/TLS fallback, block DNS queries that bypass this router, and block well-known DoH providers. Improves blocking accuracy at the cost of stricter traffic handling."
+msgstr "对于已封禁应用的设备：丢弃 QUIC（UDP 443）以强制回退到 TCP/TLS，拦截绕过本路由的 DNS 查询，并屏蔽常见 DoH 服务商。可提升拦截准确率，但流量处理会更严格。"
+
 msgid "Internet Schedule"
 msgstr "上网时段"
 

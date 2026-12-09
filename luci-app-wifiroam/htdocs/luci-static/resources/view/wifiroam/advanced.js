@@ -176,7 +176,10 @@ return view.extend({
     },
     renderApplyResults: function (res) {
         if (!res || !res.results)
-            return E('div', { class: 'wr-hint' }, _('No configuration has been applied yet.'));
+            return E('div', { class: 'cbi-section wr-empty-card' }, [
+                E('h3', {}, _('Last Apply Result')),
+                E('div', { class: 'wr-hint' }, _('No configuration has been applied yet.')),
+            ]);
         var pending = 0;
         var rows = res.results.map(function (r) {
             var s = this.resultCell(r);
@@ -219,7 +222,10 @@ return view.extend({
     },
     renderBackhaulResults: function (res) {
         if (!res || !res.results)
-            return E('div', { class: 'wr-hint' }, _('No configuration has been applied yet.'));
+            return E('div', { class: 'wr-result-card' }, [
+                E('h4', {}, _('Backhaul Apply Result')),
+                E('div', { class: 'wr-hint' }, _('No configuration has been applied yet.')),
+            ]);
         var pending = 0;
         var self = this;
         var rows = res.results.map(function (r) {
@@ -233,7 +239,7 @@ return view.extend({
         });
         var head = _('Backhaul Apply Result') + ' (v' + (res.ver || '?') + ')';
         if (pending) head += ' — ' + _('%d AP(s) still pending').format(pending);
-        return E('div', {}, [
+        return E('div', { class: 'wr-result-card' }, [
             E('h4', {}, head),
             E(
                 'table',
@@ -831,10 +837,12 @@ return view.extend({
             notice,
             E('div', { id: 'wr-pre' }, this.renderChecklist()),
             E('div', { class: 'wr-two-col' }, [
-                E('div', { class: 'wr-col' }, [form]),
+                E('div', { class: 'wr-col' }, [
+                    form,
+                    E('div', { id: 'wr-apply' }, this.renderApplyResults(this.st.last_apply)),
+                ]),
                 E('div', { class: 'wr-col' }, [
                     this.renderAppctlPanel(isCap),
-                    E('div', { id: 'wr-apply' }, this.renderApplyResults(this.st.last_apply)),
                     E(
                         'div',
                         { id: 'wr-bh' },
