@@ -38,7 +38,7 @@ const BACKHAUL_DEFAULT_SSID = "wifiroam-bh";
 const BACKHAUL_CAPS_PATH = ALIAS_DIR + "/caps.json";
 const BACKHAUL_MODES = [ "auto", "mesh", "wds", "relayd" ];
 // 能力探测逻辑版本：升级探测规则后旧 caps.json 必须失效重算
-const CAPS_VER = 4;
+const CAPS_VER = 5;
 // 配对时改中继 AP 模式前的接口备份，退出组网时据此恢复
 const RELAY_BACKUP_PATH = ALIAS_DIR + "/relay_backup.json";
 
@@ -3692,6 +3692,20 @@ function ensure_relayd_conf() {
 	return rc.commit("relayd");
 }
 
+// relayd 随有线/无线回程切换启停；停用时同步 enabled=0，
+// 避免重启后 procd 在没有 master 的情况下反复拉起 relayd。
+function relayd_enable(on) {
+	let cur = uci.cursor();
+	cur.load("relayd");
+	if (cur.get("relayd", "wifiroam_relay") == null) return false;
+	let want = on ? "1" : "0";
+	if ((cur.get("relayd", "wifiroam_relay", "enabled") ?? "1") == want)
+		return false;
+	cur.set("relayd", "wifiroam_relay", "enabled", want);
+	cur.commit("relayd");
+	return true;
+}
+
 function backhaul_caps(force) {
 	let kernel = caps_kernel();
 	let sys_sig = caps_sys_driver_sig();
@@ -3700,6 +3714,7 @@ function backhaul_caps(force) {
 		try {
 			let cached = json(fs.readfile(BACKHAUL_CAPS_PATH) ?? "null");
 			if (type(cached) == "object" && cached.caps_ver == CAPS_VER &&
+			    cached.role == state.cfg.role &&
 			    cached.kernel == kernel && cached.sys_sig == sys_sig &&
 			    cached.pkg_sig == pkg_sig) {
 				let valid = true;
@@ -3722,6 +3737,7 @@ function backhaul_caps(force) {
 			relayd: { ok: false, reason: "未检测到无线网卡" },
 		},
 		combo: { ap_plus_mesh: false, ap_plus_sta: false, declared: false },
+		role: state.cfg.role,
 		ts: time(), kernel, sig, sys_sig, pkg_sig, caps_ver: CAPS_VER,
 	};
 	if (!length(fs.glob("/sys/class/ieee80211/*"))) {
@@ -3765,8 +3781,10 @@ function backhaul_caps(force) {
 		});
 	}
 	let wpad_mesh = caps_wpad_mesh();
-	// 驱动未上报组合信息时不据此否决，交给运行时自检判断
+	// 驱动未上报组合信息时不据此否决，交给运行时自检判断。
+	// CAP 只需要 AP；SAP/未组网设备需要 AP+STA 并发跑回程客户端。
 	let combo_unknown = !caps.combo.declared;
+	let need_sta = state.cfg.role != "cap";
 	if (!has_mesh_point)
 		caps.caps.mesh = { ok: false, reason: "驱动未声明 mesh point 接口" };
 	else if (!wpad_mesh)
@@ -3783,7 +3801,7 @@ function backhaul_caps(force) {
 	// 决定是否降级。
 	caps.caps.wds = { ok: false, reason: "驱动未声明 AP 接口" };
 	if (has_ap) {
-		if (!caps.combo.ap_plus_sta && !combo_unknown) {
+		if (need_sta && !caps.combo.ap_plus_sta && !combo_unknown) {
 			caps.caps.wds = { ok: false,
 				reason: "接口组合不支持 AP+STA 并发" };
 		} else if (match(lc(caps.driver), /ath1[01]k/) != null) {
@@ -3797,7 +3815,12 @@ function backhaul_caps(force) {
 
 	let relayd_bin = fs.access("/etc/init.d/relayd") ||
 	                 fs.access("/usr/sbin/relayd");
-	if (!relayd_bin) {
+	if (!has_ap) {
+		caps.caps.relayd = { ok: false, reason: "驱动未声明 AP 接口" };
+	} else if (!need_sta) {
+		// CAP 只提供隐藏 AP，不运行 relayd，也不需要本机 relayd 组件
+		caps.caps.relayd = { ok: true, reason: "relayd（主路由仅提供隐藏 AP）" };
+	} else if (!relayd_bin) {
 		caps.caps.relayd = { ok: false, reason: "未检测到 relayd" };
 	} else {
 		// 配置模板缺失时自动生成，安装 relayd 即可直接选用
@@ -3832,9 +3855,7 @@ function backhaul_mode_ok(caps, mode) {
 		return caps.caps.mesh.ok &&
 		       (caps.combo.ap_plus_mesh || !caps.combo.declared);
 	if (mode == "wds") return caps.caps.wds.ok;
-	if (mode == "relayd")
-		return caps.caps.relayd.ok &&
-		       (caps.combo.ap_plus_sta || !caps.combo.declared);
+	if (mode == "relayd") return caps.caps.relayd.ok;
 	return false;
 }
 
@@ -3843,11 +3864,11 @@ function select_backhaul_mode(caps, requested) {
 	if (requested && requested != "auto") {
 		return backhaul_mode_ok(caps, requested) ? requested : null;
 	}
-	// 自动模式优先 WDS：它只占用 AP/STA 两个接口，兼容性最好。
-	// 802.11s 已从候选列表移除：它在 ath11k/NSS 一类固件上虽然被
-	// iw phy 声明为可用，实际创建 mesh vdev 时会返回 -95/EOPNOTSUPP，
-	// 留着只会让自动模式先失败一次再降级。显式写入 mode=mesh 仍可用。
-	for (let m in [ "wds", "relayd" ])
+	// 自动模式使用 relayd：WDS 在 ath11k/NSS 等固件上 4addr 数据面
+	// 不可靠（关联成功但桥接报文不通），暂不参与自动选择；
+	// 802.11s 同样从候选列表移除（mesh vdev 可能返回 -95）。
+	// 显式写入 mode=wds / mode=mesh 仍可手动使用。
+	for (let m in [ "relayd" ])
 		if (backhaul_mode_ok(caps, m)) return m;
 	return "wired_only";
 }
@@ -3943,10 +3964,11 @@ function apply_backhaul_local(bh, role) {
 			mode = bh.active_mode;
 		else
 			mode = select_backhaul_mode(caps, "auto") ?? "wired_only";
-	} else if (mode != "wired_only" && mode == "relayd" &&
+	} else if (mode != "wired_only" && mode == "relayd" && role != "cap" &&
 	           !fs.access("/etc/init.d/relayd") && !fs.access("/usr/sbin/relayd"))
 		// 手动指定的 mesh/wds 即使能力探测不通过也照常下发，
-		// 由应用后的运行时自检决定是否降级；只有 relayd 缺二进制无法伪造。
+		// 由应用后的运行时自检决定是否降级；只有 SAP 的 relayd
+		// 缺二进制无法伪造（CAP 只提供隐藏 AP，不需要 relayd）。
 		return { ok: false, error: "relayd_missing", reason: "未检测到 relayd" };
 
 	let cur = uci.cursor();
@@ -4027,16 +4049,12 @@ function apply_backhaul_local(bh, role) {
 				if (!ensure_relayd_conf()) {
 					ok = false;
 				} else {
+					// 使用独立 section，避免覆盖用户已有的 relay 配置
 					let rc = uci.cursor();
 					rc.load("relayd");
-					let rsid = null;
-					rc.foreach("relayd", "relay", function(s) {
-						if (rsid == null) rsid = s[".name"];
-					});
-					if (rsid == null) {
-						rsid = "wifiroam_relay";
+					let rsid = "wifiroam_relay";
+					if (rc.get("relayd", rsid) == null)
 						rc.set("relayd", rsid, "relay");
-					}
 					rc.set("relayd", rsid, "enabled", "1");
 					rc.set("relayd", rsid, "local", "lan");
 					rc.set("relayd", rsid, "master", "wifiroam_bh");
@@ -4045,11 +4063,16 @@ function apply_backhaul_local(bh, role) {
 			}
 		}
 		if (ok) {
-			if (role == "cap")
+			if (role == "cap") {
 				cur.set("wireless", BACKHAUL_SECTION, "disabled", "0");
-			else
+			} else {
+				let wired = ethernet_uplink_port();
 				cur.set("wireless", BACKHAUL_SECTION, "disabled",
-					ethernet_uplink_port() ? "1" : "0");
+					wired ? "1" : "0");
+				// 有线在位时 relayd 没有 master，先禁用，拔线后再启用
+				if (mode == "relayd" && wired)
+					relayd_enable(false);
+			}
 		}
 	}
 	cur.commit("wireless");
@@ -4064,7 +4087,9 @@ function apply_backhaul_local(bh, role) {
 	wc.set("wifiroam", "backhaul", "device",
 		dev != null ? dev : (bh.device ?? ""));
 	wc.set("wifiroam", "backhaul", "channel", mode == "mesh" ? ch : "");
-	wc.set("wifiroam", "backhaul", "band", mode == "mesh" ? band : "");
+	// SAP 需要按 CAP 选择的频段挑 radio；wds/relayd 也要下发 band
+	wc.set("wifiroam", "backhaul", "band",
+		mode == "wired_only" ? "" : band);
 	wc.set("wifiroam", "backhaul", "config_ver", "" + ver);
 	wc.commit("wifiroam");
 	state.backhaul_ver_applied = ver;
@@ -4072,9 +4097,16 @@ function apply_backhaul_local(bh, role) {
 
 	uloop.process("/sbin/wifi", [ "reload" ], null, function(res) {
 		log("backhaul wifi reload rc=" + res);
-		if (mode == "relayd")
-			uloop.process("/etc/init.d/relayd", [ "restart" ], null,
-				function(rc) { log("relayd restart rc=" + rc); });
+		// relayd 只在 SAP 侧运行；有线在位时 STA 被暂停，先停掉 relayd
+		// 避免它因 master 消失而反复退出/重启。
+		if (mode == "relayd" && role == "sap") {
+			if (ethernet_uplink_port())
+				uloop.process("/etc/init.d/relayd", [ "stop" ], null,
+					function(rc) { log("relayd stop rc=" + rc); });
+			else
+				uloop.process("/etc/init.d/relayd", [ "restart" ], null,
+					function(rc) { log("relayd restart rc=" + rc); });
+		}
 		uloop.timer(3000, function() {
 			backhaul_selfcheck(mode, ver, role, 0);
 		});
@@ -4124,6 +4156,23 @@ function backhaul_data_ok() {
 	return true;
 }
 
+// 无线回程下 netifd 可能不会因为 STA 加入网桥而重新拉起 lan；
+// 自检发现 link up 但 lan 无地址时，兜底 ifup master/lan 并重启 relayd。
+// 只在第 0、6 次重试时动作，避免反复 reload 形成风暴。
+function backhaul_recover_lan(mode, tries) {
+	if (tries != 0 && (tries % 6) != 0) return;
+	if (mode == "relayd") {
+		if (trim(cmd_output("pidof relayd 2>/dev/null")) == "") {
+			log("backhaul: relayd not running, restarting");
+			uloop.process("/etc/init.d/relayd", [ "restart" ], null,
+				function() {});
+		}
+		uloop.process("/sbin/ifup", [ "wifiroam_bh" ], null, function() {});
+	}
+	log("backhaul: lan has no IP, trying ifup lan");
+	uloop.process("/sbin/ifup", [ "lan" ], null, function() {});
+}
+
 // 应用后自检：失败则标记该模式不可用，本地切到下一个候选；
 // CAP 还会把新配置推给成员 AP。
 backhaul_selfcheck = function(mode, ver, role, tries, force) {
@@ -4152,7 +4201,8 @@ backhaul_selfcheck = function(mode, ver, role, tries, force) {
 		let st = ifname != "" ?
 			trim(cmd_output(sprintf("iw dev %s station dump 2>/dev/null", ifname))) : "";
 		ok = index(link, "Connected to") >= 0 || st != "";
-		if (mode == "relayd")
+		// relayd 只运行在 SAP 侧；CAP 只提供隐藏 AP，不要求本机有 relayd
+		if (mode == "relayd" && role == "sap")
 			ok = ok && trim(cmd_output("pidof relayd 2>/dev/null")) != "";
 	} else ok = true;
 	// 关联成功后再验证数据面：SAP 必须从 CAP 网段拿到 DHCP 地址，
@@ -4161,6 +4211,7 @@ backhaul_selfcheck = function(mode, ver, role, tries, force) {
 	    !backhaul_data_ok()) {
 		log(sprintf("backhaul %s link up but lan has no usable CAP-subnet IP (try %d)",
 			mode, tries));
+		backhaul_recover_lan(mode, tries);
 		ok = false;
 	}
 	if (ok) {
@@ -4242,6 +4293,8 @@ function backhaul_tick() {
 	if ((cur.get("wireless", BACKHAUL_SECTION, "disabled") ?? "0") == want) return;
 	cur.set("wireless", BACKHAUL_SECTION, "disabled", want);
 	cur.commit("wireless");
+	if (bh.active_mode == "relayd" || bh.mode == "relayd")
+		relayd_enable(want == "0");
 	if (want == "0") state.bh_ip_refreshed = false;
 	push_event("backhaul_link", "",
 		want == "1" ? "wired uplink detected, wireless STA paused"
@@ -4254,10 +4307,23 @@ function backhaul_tick() {
 				let b = current_backhaul_cfg();
 				let m = b.active_mode != "" ? b.active_mode
 				          : (b.mode != "auto" ? b.mode : "");
+				// 拔线后 STA 重新启用：relayd 需要重新挂到新的 master
+				if (m == "relayd")
+					uloop.process("/etc/init.d/relayd", [ "restart" ], null,
+						function() {});
 				if (m != "" && m != "wired_only")
 					uloop.timer(6000, function() {
 						backhaul_selfcheck(m, b.config_ver, "sap", 0);
 					});
+			} else {
+				// 插回网线后 STA 被暂停：停掉 relayd，避免 master 消失后
+				// 服务反复退出/重启。
+				let b = current_backhaul_cfg();
+				let m = b.active_mode != "" ? b.active_mode
+				          : (b.mode != "auto" ? b.mode : "");
+				if (m == "relayd")
+					uloop.process("/etc/init.d/relayd", [ "stop" ], null,
+						function() {});
 			}
 		});
 }
@@ -6370,7 +6436,7 @@ function relay_backup_save(kind) {
 		let map = {};
 		for (let sid, keys in {
 			lan: [ "proto", "ipaddr", "netmask", "gateway", "dns",
-			       "broadcast", "ip6addr", "ip6gw" ],
+			       "broadcast", "ip6addr", "ip6gw", "force_link" ],
 			wan: [ "proto", "disabled" ],
 			wan6: [ "proto", "device", "disabled" ],
 		}) {
@@ -6474,7 +6540,7 @@ function rt_enable_ap() {
 		gateway: null, dns: null, ip6addr: null, ip6gw: null,
 		ip6assign: null, ip6class: null, ip6ifaceid: null,
 		ipv6: "0", delegate: "0", disabled: null, peerdns: "1",
-		defaultroute: "1", auto: "1",
+		defaultroute: "1", auto: "1", force_link: "1",
 	};
 	for (let k, v in lan_opts) rt_set(rec, cur, "network", "lan", k, v);
 	let wan6_opts = {
@@ -6592,6 +6658,9 @@ relay_mode_apply = function() {
 	// 修改前先备份，退出组网时按此恢复
 	relay_backup_save("fallback");
 	cur.set("network", "lan", "proto", "dhcp");
+	// 无线回程时 br-lan 可能没有物理口 carrier；force_link 保证
+	// lan 的 DHCP 客户端仍会启动，由 relayd 把请求转发给 CAP。
+	cur.set("network", "lan", "force_link", "1");
 	for (let k in [ "ipaddr", "netmask", "gateway", "dns",
 	                "broadcast", "ip6addr", "ip6gw" ])
 		cur.delete("network", "lan", k);
@@ -6646,6 +6715,14 @@ sap_relay_ensure = function() {
 		log("sap: lan is not a dhcp client, re-applying relay AP mode");
 		return relay_mode_apply();
 	}
+	// 无线回程时 br-lan 可能没有物理口 carrier；force_link 让 lan 的
+	// DHCP 客户端保持运行，由 relayd 把请求转发给 CAP。
+	let net_changed = false;
+	if ((cur.get("network", "lan", "force_link") ?? "0") != "1") {
+		cur.set("network", "lan", "force_link", "1");
+		cur.commit("network");
+		net_changed = true;
+	}
 	let dc = uci.cursor();
 	dc.load("dhcp");
 	let changed = false;
@@ -6660,13 +6737,21 @@ sap_relay_ensure = function() {
 			}
 		}
 	});
-	if (changed) {
-		dc.commit("dhcp");
+	if (changed) dc.commit("dhcp");
+	if (net_changed) {
+		log("sap: enabled force_link on lan for wireless backhaul");
+		uloop.process("/etc/init.d/network", [ "reload" ], null, function() {
+			uloop.process("/etc/init.d/dnsmasq", [ "reload" ], null, function() {
+				uloop.process("/etc/init.d/odhcpd", [ "reload" ], null, function() {});
+			});
+		});
+	} else if (changed) {
 		uloop.process("/etc/init.d/dnsmasq", [ "reload" ], null, function() {});
 		uloop.process("/etc/init.d/odhcpd", [ "reload" ], null, function() {});
-		log("sap: disabled local DHCP server for relay AP mode");
 	}
-	return changed;
+	if (changed)
+		log("sap: disabled local DHCP server for relay AP mode");
+	return net_changed || changed;
 };
 
 // 退出组网时恢复配对前的接口状态并关闭中继 AP 模式。

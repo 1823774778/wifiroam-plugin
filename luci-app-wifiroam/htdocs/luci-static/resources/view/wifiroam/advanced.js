@@ -366,12 +366,12 @@ return view.extend({
         function capText(m) {
             return (cc[m] && cc[m].reason) || _('Unavailable');
         }
-        // 802.11s 已在 ath11k/NSS 等固件上验证不可用（mesh vdev 创建返回 -95），
-        // 不再出现在候选里；WDS 不可用时才退到 relayd，最后仅有线。
-        var MODES = ['wds', 'relayd'];
+        // 自动回程使用 relayd：WDS 在 ath11k/NSS 等固件上 4addr 数据面
+        // 不可靠（关联成功但桥接报文不通），暂不作为候选；802.11s 同样
+        // 因 mesh vdev 可能返回 -95 而移除。手动 mode=wds/mesh 仍可用。
+        var MODES = ['relayd'];
         function autoMode() {
             if (!caps.wireless) return 'wired_only';
-            if (capOk('wds')) return 'wds';
             if (capOk('relayd')) return 'relayd';
             return 'wired_only';
         }
@@ -452,7 +452,7 @@ return view.extend({
                         ? _('Relayd backhaul: the main AP runs a hidden AP, the sub AP joins as a client and relayd bridges the link at layer 2. Requires AP+STA concurrency.')
                         : m === 'wired_only'
                           ? _('This device has no usable wireless backhaul; use a wired uplink.')
-                          : _('Automatically picks WDS → Relayd → Wired only based on runtime capabilities. Saving restarts Wi-Fi briefly.');
+                          : _('Automatically picks Relayd → Wired only based on runtime capabilities (WDS/802.11s are manual-only for now). Saving restarts Wi-Fi briefly.');
             descEl.textContent = desc;
         }
         bhMode.addEventListener('change', refreshMode);
