@@ -38,7 +38,7 @@ const BACKHAUL_DEFAULT_SSID = "wifiroam-bh";
 const BACKHAUL_CAPS_PATH = ALIAS_DIR + "/caps.json";
 const BACKHAUL_MODES = [ "auto", "mesh", "wds", "relayd" ];
 // 能力探测逻辑版本：升级探测规则后旧 caps.json 必须失效重算
-const CAPS_VER = 6;
+const CAPS_VER = 7;
 // 配对时改中继 AP 模式前的接口备份，退出组网时据此恢复
 const RELAY_BACKUP_PATH = ALIAS_DIR + "/relay_backup.json";
 
