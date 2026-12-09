@@ -3757,6 +3757,16 @@ function sap_connect(cap_ip) {
 	log(sprintf("connecting to CAP %s", cap_ip));
 }
 
+// 中继/AP 模式切换后 DHCP 租约可能晚于定时器到达：多探测几次本机
+// 地址并重新广播 hello，让 CAP 拓扑及时显示新的管理 IP。
+function sap_self_refresh(tries) {
+	if (state.cfg.role != "sap") return;
+	detect_self();
+	send_hello();
+	if (tries > 0)
+		uloop.timer(8000, function() { sap_self_refresh(tries - 1); });
+}
+
 function sap_tick() {
 	if (state.cfg.role != "sap") return;
 	if (state.link?.authed) {
@@ -3851,11 +3861,7 @@ function srv_rx(conn, req) {
 				// 等 join 回执发出后再切网络模式；切换会短时断开连接，
 				// 子AP 会按 sap_tick 自动重连
 				uloop.timer(1500, relay_mode_apply);
-				uloop.timer(12000, function() {
-					if (state.cfg.role != "sap") return;
-					detect_self();
-					reconfigure();
-				});
+				uloop.timer(8000, function() { sap_self_refresh(3); });
 			}
 			return 0;
 		}
@@ -5290,65 +5296,287 @@ apply_role_change = function() {
 	state.role_ready = true;
 };
 
+// ---- router-tool relay AP helpers ---------------------------------
+// luci-app-router-tool 的中继 AP 模式由前端 enableAp() 写入 network/dhcp/
+// firewall/wireless 并生成 ap_state 快照；这里复刻同一流程，便于配对后
+// 直接由守护进程下发，而不是只改 ap_mode 开关。
+function rt_list(v) {
+	if (type(v) == "array") return slice(v);
+	if (type(v) == "string" && v != "") return [ v ];
+	return [];
+}
+
+function rt_sections(cur, config, sectype) {
+	let out = [];
+	let all = cur.get_all(config) ?? {};
+	for (let sid, sec in all)
+		if (sec[".type"] == sectype) push(out, { sid, sec });
+	return out;
+}
+
+function rt_record(rec, cur, config, sid, key) {
+	for (let s in rec.created)
+		if (s.config == config && s.sid == sid) return;
+	for (let o in rec.options)
+		if (o.config == config && o.sid == sid && o.key == key) return;
+	let old = cur.get(config, sid, key);
+	if (old != null) old = json(sprintf("%J", old));
+	push(rec.options, {
+		config, sid, key, type: cur.get(config, sid), value: old,
+	});
+}
+
+function rt_set(rec, cur, config, sid, key, value) {
+	rt_record(rec, cur, config, sid, key);
+	let old = cur.get(config, sid, key);
+	if (sprintf("%J", old) == sprintf("%J", value)) return;
+	if (value == null) cur.delete(config, sid, key);
+	else cur.set(config, sid, key, value);
+}
+
+function rt_ensure(rec, cur, config, sectype, sid) {
+	let have = cur.get(config, sid);
+	if (have != null && have != sectype) return false;
+	if (have == null) {
+		if (!cur.set(config, sid, sectype)) return false;
+		push(rec.created, { config, sid });
+	}
+	return true;
+}
+
+function rt_finish(rec, cur) {
+	for (let o in rec.options)
+		o.expected = cur.get(o.config, o.sid, o.key);
+	for (let c in rec.created) {
+		let sec = cur.get_all(c.config, c.sid);
+		if (!sec) continue;
+		c.type = sec[".type"];
+		let vals = {};
+		for (let k, v in sec)
+			if (substr(k, 0, 1) != ".") vals[k] = v;
+		c.values = vals;
+	}
+	return sprintf("%J", rec);
+}
+
+function rt_board_ports(board, name) {
+	let net = board.network && board.network[name];
+	if (!net) return [];
+	return rt_list(net.ports ?? net.device);
+}
+
+function rt_run_service(path, args, cb) {
+	if (fs.access(path))
+		uloop.process(path, args, null, function() { if (cb) cb(); });
+	else if (cb) cb();
+}
+
+function rt_reload_services() {
+	rt_run_service("/etc/init.d/network", [ "reload" ], function() {
+		rt_run_service("/etc/init.d/firewall", [ "reload" ], function() {
+			rt_run_service("/etc/init.d/odhcpd", [ "reload" ], function() {
+				rt_run_service("/etc/init.d/dnsmasq", [ "reload" ], function() {
+					rt_run_service("/sbin/wifi", [ "reload" ], null);
+				});
+			});
+		});
+	});
+}
+
+function rt_enable_ap() {
+	let board = {};
+	try { board = json(fs.readfile("/etc/board.json") ?? "{}") ?? {}; } catch (e) {}
+	if (type(board.network) != "object" || !length(keys(board.network))) {
+		try { board = ubusc.call("luci-rpc", "getBoardJSON") ?? {}; } catch (e) {}
+	}
+	if (type(board.network) != "object" || !length(keys(board.network))) return false;
+	let presets = {};
+	try { presets = json(fs.readfile("/usr/share/router-tool/auto.json") ?? "{}") ?? {}; } catch (e) {}
+
+	let cur = uci.cursor();
+	cur.load("network"); cur.load("dhcp"); cur.load("firewall");
+	cur.load("wireless"); cur.load("router-tool");
+
+	let lan_dev = cur.get("network", "lan", "device") ?? "br-lan";
+	let bridge_sid = null, bridge_ports = [];
+	for (let it in rt_sections(cur, "network", "device")) {
+		let sec = it.sec;
+		if (sec.name == lan_dev && sec.type == "bridge") {
+			bridge_sid = it.sid;
+			bridge_ports = rt_list(sec.ports);
+			break;
+		}
+	}
+	let bridge_name = bridge_sid ? lan_dev : "br-lan";
+	let ports = bridge_sid ? bridge_ports
+		: rt_list(board.network.lan?.ports ?? board.network.lan?.device);
+	if (lan_dev != bridge_name && index(ports, lan_dev) < 0) push(ports, lan_dev);
+
+	let physical = [];
+	for (let name in keys(board.network))
+		for (let p in rt_board_ports(board, name))
+			if (index(physical, p) < 0) push(physical, p);
+	let wan_dev = cur.get("network", "wan", "device");
+	if (wan_dev == null || wan_dev == "") {
+		let wp = rt_board_ports(board, "wan");
+		wan_dev = wp[0] ?? null;
+	}
+	if (!wan_dev) return false;
+	for (let p in physical) if (index(ports, p) < 0) push(ports, p);
+	if (index(ports, wan_dev) < 0) push(ports, wan_dev);
+
+	// 复杂 VLAN / switch / 非普通网口拓扑交给原固件手动处理
+	if (substr(wan_dev, 0, 1) == "@") return false;
+	if (length(rt_sections(cur, "network", "switch")) ||
+	    length(rt_sections(cur, "network", "switch_vlan"))) return false;
+	for (let it in rt_sections(cur, "network", "bridge-vlan"))
+		if (it.sec.device == bridge_name) return false;
+	for (let p in ports)
+		if (match(p, /[.@:]/) || p == bridge_name || match(p, /^(br-|wlan|phy)/))
+			return false;
+	for (let it in rt_sections(cur, "network", "device")) {
+		if (it.sid == bridge_sid || it.sec.type != "bridge") continue;
+		for (let p in ports)
+			if (index(rt_list(it.sec.ports), p) >= 0) return false;
+	}
+
+	let rec = { version: 1, mode: "ap", options: [], created: [], subnet_done: true };
+	let managed = [ "lan", "wan", "wan6" ];
+	for (let name in managed)
+		if (!rt_ensure(rec, cur, "network", "interface", name)) return false;
+	if (bridge_sid == null) {
+		if (!rt_ensure(rec, cur, "network", "device", "router_tool_bridge")) return false;
+		bridge_sid = "router_tool_bridge";
+	}
+	rt_set(rec, cur, "network", bridge_sid, "name", bridge_name);
+	rt_set(rec, cur, "network", bridge_sid, "type", "bridge");
+	rt_set(rec, cur, "network", bridge_sid, "ports", ports);
+
+	rt_set(rec, cur, "network", "wan", "proto", "none");
+	rt_set(rec, cur, "network", "wan", "device", null);
+	rt_set(rec, cur, "network", "wan", "disabled", "1");
+	rt_set(rec, cur, "network", "wan", "auto", "0");
+
+	for (let it in rt_sections(cur, "network", "interface")) {
+		if (index(managed, it.sid) >= 0) continue;
+		let devs = rt_list(it.sec.device ?? it.sec.ifname), hit = false;
+		for (let d in devs) if (index(ports, d) >= 0) hit = true;
+		if (!hit) continue;
+		rt_set(rec, cur, "network", it.sid, "disabled", "1");
+		rt_set(rec, cur, "network", it.sid, "auto", "0");
+	}
+
+	let lan_opts = {
+		device: bridge_name, proto: "dhcp", ipaddr: null, netmask: null,
+		gateway: null, dns: null, ip6addr: null, ip6gw: null,
+		ip6assign: null, ip6class: null, ip6ifaceid: null,
+		ipv6: "0", delegate: "0", disabled: null, peerdns: "1",
+		defaultroute: "1", auto: "1",
+	};
+	for (let k, v in lan_opts) rt_set(rec, cur, "network", "lan", k, v);
+	let wan6_opts = {
+		proto: "dhcpv6", device: bridge_name, reqaddress: "try",
+		reqprefix: "no", delegate: "0", defaultroute: "1", peerdns: "1",
+		noslaaconly: "0", forceprefix: "0", disabled: null, auto: "1",
+	};
+	for (let k, v in wan6_opts) rt_set(rec, cur, "network", "wan6", k, v);
+
+	for (let it in rt_sections(cur, "dhcp", "dhcp")) {
+		let iface = it.sec.interface ?? it.sid;
+		if (index(managed, iface) < 0) continue;
+		for (let k, v in {
+			ignore: "1", dhcpv4: "disabled", ra: "disabled",
+			dhcpv6: "disabled", ndp: "disabled", master: "0",
+			ndproxy_routing: null,
+		}) rt_set(rec, cur, "dhcp", it.sid, k, v);
+	}
+
+	for (let it in rt_sections(cur, "wireless", "wifi-iface")) {
+		let mode = it.sec.mode ?? "ap";
+		if (mode != "ap" && mode != "ap-wds") continue;
+		let out = [], changed = false;
+		for (let n in rt_list(it.sec.network)) {
+			let x = index([ "wan", "wan6" ], n) >= 0 ? "lan" : n;
+			if (index(out, x) < 0) push(out, x);
+			if (x != n) changed = true;
+		}
+		if (changed) rt_set(rec, cur, "wireless", it.sid, "network", out);
+	}
+
+	let zones = {};
+	for (let it in rt_sections(cur, "firewall", "zone")) {
+		if (it.sec.name == "lan" && zones.lan == null) zones.lan = it.sid;
+		if (it.sec.name == "wan" && zones.wan == null) zones.wan = it.sid;
+	}
+	if (zones.lan == null) {
+		if (!rt_ensure(rec, cur, "firewall", "zone", "router_tool_lan")) return false;
+		zones.lan = "router_tool_lan";
+	}
+	if (zones.wan == null) {
+		if (!rt_ensure(rec, cur, "firewall", "zone", "router_tool_wan")) return false;
+		zones.wan = "router_tool_wan";
+	}
+	for (let it in rt_sections(cur, "firewall", "zone")) {
+		let nets = [];
+		for (let n in rt_list(it.sec.network))
+			if (index(managed, n) < 0) push(nets, n);
+		if (it.sid == zones.lan) {
+			if (index(nets, "lan") < 0) push(nets, "lan");
+			if (index(nets, "wan6") < 0) push(nets, "wan6");
+		}
+		rt_set(rec, cur, "firewall", it.sid, "network", length(nets) ? nets : null);
+	}
+	for (let name in [ "lan", "wan" ]) {
+		let zone = (presets.firewall && presets.firewall.zones &&
+			presets.firewall.zones[name]) || {};
+		rt_set(rec, cur, "firewall", zones[name], "name", name);
+		for (let k, v in zone) rt_set(rec, cur, "firewall", zones[name], k, v);
+		rt_set(rec, cur, "firewall", zones[name], "masq", "0");
+	}
+	for (let it in rt_sections(cur, "firewall", "defaults"))
+		rt_set(rec, cur, "firewall", it.sid, "disable_ipv6", null);
+
+	let fwd = null;
+	for (let it in rt_sections(cur, "firewall", "forwarding"))
+		if (it.sec.src == "lan" && it.sec.dest == "wan") { fwd = it.sid; break; }
+	if (fwd == null) {
+		if (!rt_ensure(rec, cur, "firewall", "forwarding", "router_tool_lan_wan")) return false;
+		fwd = "router_tool_lan_wan";
+	}
+	rt_set(rec, cur, "firewall", fwd, "src", "lan");
+	rt_set(rec, cur, "firewall", fwd, "dest", "wan");
+	rt_set(rec, cur, "firewall", fwd, "enabled", "0");
+	rt_set(rec, cur, "firewall", fwd, "family", null);
+
+	let rules = (presets.firewall && presets.firewall.rules) || {};
+	for (let name in keys(rules))
+		for (let it in rt_sections(cur, "firewall", "rule"))
+			if (it.sec.name == name)
+				rt_set(rec, cur, "firewall", it.sid, "enabled", "0");
+
+	if (cur.get("router-tool", "main") == null &&
+	    !cur.set("router-tool", "main", "settings")) return false;
+	let snapshot = rt_finish(rec, cur);
+	cur.set("router-tool", "main", "ap_state", snapshot);
+	cur.set("router-tool", "main", "ap_mode", "1");
+
+	for (let cfg in [ "network", "dhcp", "firewall", "wireless", "router-tool" ])
+		cur.commit(cfg);
+	rt_reload_services();
+	return true;
+}
+
 // 配对成功后把新节点切到中继 AP 模式：优先调用 luci-app-router-tool
 // 的“中继AP模式”；没有对应能力时退化为 LAN 走 DHCP、关闭 WAN。
 relay_mode_apply = function() {
 	if (state.cfg.role != "sap") return false;
 
-	// 1) luci-app-router-tool：配置里存在 relay/ap_mode 类选项时开启
-	if (fs.access("/etc/config/router-tool") ||
-	    fs.access("/usr/share/luci/menu.d/luci-app-router-tool.json")) {
-		let cur = uci.cursor();
-		cur.load("router-tool");
-		let raw = fs.readfile("/etc/config/router-tool") ?? "";
-		let sid = null, found = false;
-		for (let line in split(raw, "\n")) {
-			let t = trim(line);
-			if (t == "" || substr(t, 0, 1) == "#") continue;
-			let parts = [];
-			for (let w in split(replace(t, /\t/g, " "), " "))
-				if (w != "") push(parts, w);
-			if (!length(parts)) continue;
-			if (parts[0] == "config") {
-				sid = parts[2] ?? null;
-				if (sid != null) sid = replace(sid, /['"]/g, "");
-				continue;
-			}
-			if (parts[0] != "option" || sid == null || length(parts) < 2) continue;
-			let key = replace(parts[1], /['"]/g, "");
-			if (match(lc(key), /relay|repeater|ap_?mode/)) {
-				cur.set("router-tool", sid, key, "1");
-				found = true;
-			}
-		}
-		if (found) {
-			cur.commit("router-tool");
-			let applied = false;
-			for (let cmd in [
-				"/etc/init.d/router-tool reload",
-				"/etc/init.d/router-tool restart",
-				"/usr/bin/router-tool apply",
-				"/usr/sbin/router-tool apply",
-			]) {
-				let bin = split(cmd, " ")[0];
-				if (fs.access(bin)) {
-					cmd_output(cmd + " >/dev/null 2>&1");
-					applied = true;
-				}
-			}
-			if (index(cmd_output("ubus list 2>/dev/null"), "router-tool") >= 0) {
-				for (let method in [ "apply", "reload" ]) {
-					try {
-						if (ubusc.call("router-tool", method) != null)
-							applied = true;
-					} catch (e) {}
-				}
-			}
-			if (applied) {
-				log("relay: enabled router-tool relay AP mode");
-				return true;
-			}
-		}
+	// 1) luci-app-router-tool：复刻它的 enableAp 流程写入中继 AP 配置
+	if ((fs.access("/etc/config/router-tool") ||
+	     fs.access("/usr/share/luci/menu.d/luci-app-router-tool.json")) &&
+	    rt_enable_ap()) {
+		log("relay: enabled router-tool relay AP mode");
+		return true;
 	}
 
 	// 2) 退化配置（与图四一致）：LAN 获取 DHCP，WAN 停用，
