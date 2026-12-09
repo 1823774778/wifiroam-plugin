@@ -334,6 +334,12 @@ msgstr "确定将本设备重置为未组网状态？"
 msgid "Reset Role"
 msgstr "重置角色"
 
+msgid "Resetting role..."
+msgstr "正在重置角色..."
+
+msgid "Setting as main AP..."
+msgstr "正在设为主路由..."
+
 msgid "This device is now the main AP (CAP)"
 msgstr "本设备已设为主路由（CAP）"
 

@@ -85,7 +85,7 @@ return baseclass.extend({
             href: L.resource('wifiroam/wifiroam.css') + '?v=' + this.CSS_VER,
         });
     },
-    CSS_VER: '20261209f',
+    CSS_VER: '20261209g',
     reloadWhenReady: reloadWhenReady,
     // ubus: every daemon call goes through here (object 'wifiroam').
     call: function (method, args) {
@@ -106,23 +106,35 @@ return baseclass.extend({
                 return null;
             });
     },
-    notify: function (kind, msg) {
+    notify: function (kind, msg, opts) {
+        opts = opts || {};
         var host = document.getElementById('wr-toast-host');
         if (!host) {
             host = E('div', { id: 'wr-toast-host', class: 'wr-toast-host' });
             document.body.appendChild(host);
         }
+        var kids = [];
+        if (opts.loading) kids.push(E('span', { class: 'wr-spinner' }));
+        kids.push(E('span', { class: 'wr-toast-text' }, msg));
         var el = E(
             'div',
-            { class: 'wr-toast wr-toast-' + (kind || 'info'), title: _('Click to dismiss') },
-            msg,
+            {
+                class:
+                    'wr-toast wr-toast-' +
+                    (kind || 'info') +
+                    (opts.sticky ? ' wr-toast-loading' : ''),
+                title: opts.sticky ? null : _('Click to dismiss'),
+            },
+            kids,
         );
         host.appendChild(el);
-        var timer = window.setTimeout(function () {
-            dismiss();
-        }, 3000);
+        var timer = null;
+        if (!opts.sticky)
+            timer = window.setTimeout(function () {
+                dismiss();
+            }, 3000);
         function dismiss() {
-            window.clearTimeout(timer);
+            if (timer) window.clearTimeout(timer);
             if (!el.parentNode) return;
             el.classList.add('wr-toast-out');
             window.setTimeout(function () {
@@ -131,7 +143,12 @@ return baseclass.extend({
                     host.parentNode && host.parentNode.removeChild(host);
             }, 220);
         }
-        el.addEventListener('click', dismiss);
+        if (!opts.sticky) el.addEventListener('click', dismiss);
+        return { dismiss: dismiss, el: el };
+    },
+    // 常驻加载提示：动效圈圈一直显示到页面刷新或主动 dismiss
+    notifyLoading: function (msg) {
+        return this.notify('success', msg, { loading: true, sticky: true });
     },
     setBusy: function (el, on, label) {
         if (!el) return;

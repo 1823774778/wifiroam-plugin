@@ -228,7 +228,7 @@ let udp_sock;           // discovery socket
 let tcp_srv;            // sync listen socket
 
 // 前向声明：ucode 单遍编译不提升函数声明，使用点必须晚于绑定点
-let sap_report, push_aliases_to, push_roam_to, push_backhaul_to, push_offload_to, push_wifi_to, push_guest_to, apply_result_update, apply_backhaul_result_update, apply_wifi_result_update, apply_guest_result_update, ensure_token, reconfigure, conn_close, leave_all_peers, apply_role_change, sap_leave_network;
+let sap_report, push_aliases_to, push_roam_to, push_backhaul_to, push_offload_to, push_wifi_to, push_guest_to, apply_result_update, apply_backhaul_result_update, apply_wifi_result_update, apply_guest_result_update, ensure_token, reconfigure, conn_close, leave_all_peers, apply_role_change, sap_leave_network, relay_mode_apply;
 // 访客网络：前向声明后置赋值函数（ucode 不提升函数声明）
 let guest_port_sync, guest_after_reload, apply_guest_local, guest_save_local, guest_tick;
 // 需要 local_clients()，只能在它之后绑定
@@ -3847,6 +3847,16 @@ function srv_rx(conn, req) {
 			push_event("paired", "", args.cap_ip ?? "");
 			// 配对成为 SAP 后同样补齐运行态初始化，无需重启守护进程
 			uloop.timer(300, apply_role_change);
+			if (args.relay_ap) {
+				// 等 join 回执发出后再切网络模式；切换会短时断开连接，
+				// 子AP 会按 sap_tick 自动重连
+				uloop.timer(1500, relay_mode_apply);
+				uloop.timer(12000, function() {
+					if (state.cfg.role != "sap") return;
+					detect_self();
+					reconfigure();
+				});
+			}
 			return 0;
 		}
 		if (req.type == "auth") {
@@ -4815,6 +4825,8 @@ let api_obj = {
 									token: state.cfg.token,
 									cap_ip: state.self.ip,
 									nonce_echo: d.nonce,
+									// 配对成功后把新节点切到中继 AP 模式
+									relay_ap: true,
 								},
 								data_cb: function(m) {
 									done = true;
@@ -5276,6 +5288,92 @@ apply_role_change = function() {
 	}
 	reconfigure();
 	state.role_ready = true;
+};
+
+// 配对成功后把新节点切到中继 AP 模式：优先调用 luci-app-router-tool
+// 的“中继AP模式”；没有对应能力时退化为 LAN 走 DHCP、关闭 WAN。
+relay_mode_apply = function() {
+	if (state.cfg.role != "sap") return false;
+
+	// 1) luci-app-router-tool：配置里存在 relay/ap_mode 类选项时开启
+	if (fs.access("/etc/config/router-tool") ||
+	    fs.access("/usr/share/luci/menu.d/luci-app-router-tool.json")) {
+		let cur = uci.cursor();
+		cur.load("router-tool");
+		let raw = fs.readfile("/etc/config/router-tool") ?? "";
+		let sid = null, found = false;
+		for (let line in split(raw, "\n")) {
+			let t = trim(line);
+			if (t == "" || substr(t, 0, 1) == "#") continue;
+			let parts = [];
+			for (let w in split(replace(t, /\t/g, " "), " "))
+				if (w != "") push(parts, w);
+			if (!length(parts)) continue;
+			if (parts[0] == "config") {
+				sid = parts[2] ?? null;
+				if (sid != null) sid = replace(sid, /['"]/g, "");
+				continue;
+			}
+			if (parts[0] != "option" || sid == null || length(parts) < 2) continue;
+			let key = replace(parts[1], /['"]/g, "");
+			if (match(lc(key), /relay|repeater|ap_?mode/)) {
+				cur.set("router-tool", sid, key, "1");
+				found = true;
+			}
+		}
+		if (found) {
+			cur.commit("router-tool");
+			let applied = false;
+			for (let cmd in [
+				"/etc/init.d/router-tool reload",
+				"/etc/init.d/router-tool restart",
+				"/usr/bin/router-tool apply",
+				"/usr/sbin/router-tool apply",
+			]) {
+				let bin = split(cmd, " ")[0];
+				if (fs.access(bin)) {
+					cmd_output(cmd + " >/dev/null 2>&1");
+					applied = true;
+				}
+			}
+			if (index(cmd_output("ubus list 2>/dev/null"), "router-tool") >= 0) {
+				for (let method in [ "apply", "reload" ]) {
+					try {
+						if (ubusc.call("router-tool", method) != null)
+							applied = true;
+					} catch (e) {}
+				}
+			}
+			if (applied) {
+				log("relay: enabled router-tool relay AP mode");
+				return true;
+			}
+		}
+	}
+
+	// 2) 退化配置（与图四一致）：LAN 获取 DHCP，WAN 停用，
+	//    wan6 作为 DHCPv6 客户端挂在 br-lan 上
+	let cur = uci.cursor();
+	cur.load("network");
+	if (cur.get("network", "lan") == null) return false;
+	cur.set("network", "lan", "proto", "dhcp");
+	for (let k in [ "ipaddr", "netmask", "gateway", "dns",
+	                "broadcast", "ip6addr", "ip6gw" ])
+		cur.delete("network", "lan", k);
+	if (cur.get("network", "wan") != null) {
+		cur.set("network", "wan", "proto", "none");
+		cur.set("network", "wan", "disabled", "1");
+	}
+	if (cur.get("network", "wan6") != null) {
+		cur.set("network", "wan6", "proto", "dhcpv6");
+		cur.set("network", "wan6", "device", "br-lan");
+		cur.delete("network", "wan6", "disabled");
+	}
+	cur.commit("network");
+	log("relay: LAN DHCP fallback applied");
+	uloop.process("/etc/init.d/network", [ "reload" ], null, function() {});
+	uloop.process("/sbin/wifi", [ "reload" ], null, function() {});
+	return true;
 };
 
 // 插件启用后按默认设置开启漫游：首次启动（从未保存过漫游配置）时，

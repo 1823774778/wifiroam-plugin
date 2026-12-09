@@ -788,24 +788,23 @@ return view.extend({
             return;
         this.actionBusy = true;
         wr.setBusy(btn, true, _('Applying...'));
+        var loading = wr.notifyLoading(
+            role === 'cap' ? _('Setting as main AP...') : _('Resetting role...'),
+        );
         return wr
             .call('set_role', { role: role })
             .then(function (res) {
                 if (res && res.ok === false) {
+                    if (loading) loading.dismiss();
                     wr.notify('danger', _('Failed') + ': ' + self.errText(res.error));
                     return;
                 }
-                wr.notify(
-                    'success',
-                    role === 'cap'
-                        ? _('This device is now the main AP (CAP)')
-                        : _('This device is now unconfigured'),
-                );
                 // 主动等待守护进程完成角色初始化后再刷新，
                 // 避免出现“设置成功但页面不刷新”或“刷新后连不上”
                 wr.reloadWhenReady();
             })
             .catch(function () {
+                if (loading) loading.dismiss();
                 wr.notify('danger', _('Failed') + ': ' + _('request rejected'));
             })
             .then(function () {
