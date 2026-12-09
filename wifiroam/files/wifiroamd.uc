@@ -3511,9 +3511,17 @@ function ethernet_uplink_port() {
 		let role = p.info?.role ?? p.role;
 		if (role != "cap") continue;
 		let port = fdb[mn];
-		if (port && index(port, "phy") != 0 && index(port, "wl") != 0 &&
-		    index(port, "vap") != 0 && index(port, "br") != 0)
-			return port;
+		if (!port) continue;
+		if (index(port, "phy") == 0 || index(port, "wl") == 0 ||
+		    index(port, "vap") == 0 || index(port, "br") == 0)
+			continue;
+		// FDB 条目在拔线后会保留到 ageing 超时（默认 300s），
+		// 以端口 carrier 为准，避免拔线后 WDS STA 被长时间误暂停；
+		// carrier 不可读（VLAN/bond 等）时保留 FDB 判断。
+		let carrier = "";
+		try { carrier = trim(fs.readfile("/sys/class/net/" + port + "/carrier") ?? ""); } catch (e) {}
+		if (carrier == "0") continue;
+		return port;
 	}
 	return null;
 }
