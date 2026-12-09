@@ -228,7 +228,7 @@ let udp_sock;           // discovery socket
 let tcp_srv;            // sync listen socket
 
 // 前向声明：ucode 单遍编译不提升函数声明，使用点必须晚于绑定点
-let sap_report, push_aliases_to, push_roam_to, push_backhaul_to, push_offload_to, push_wifi_to, push_guest_to, apply_result_update, apply_backhaul_result_update, apply_wifi_result_update, apply_guest_result_update, ensure_token, reconfigure, conn_close, leave_all_peers, apply_role_change, sap_leave_network, relay_mode_apply;
+let sap_report, push_aliases_to, push_roam_to, push_backhaul_to, push_offload_to, push_wifi_to, push_guest_to, apply_result_update, apply_backhaul_result_update, apply_wifi_result_update, apply_guest_result_update, ensure_token, reconfigure, conn_close, leave_all_peers, apply_role_change, sap_leave_network, relay_mode_apply, appctl_dpi_daemon, roam_default_init;
 // 访客网络：前向声明后置赋值函数（ucode 不提升函数声明）
 let guest_port_sync, guest_after_reload, apply_guest_local, guest_save_local, guest_tick;
 // 需要 local_clients()，只能在它之后绑定
@@ -947,7 +947,7 @@ function appctl_dpi_pid() {
 }
 
 /* 管理 wifiroam-dpi 守护进程。action: start|stop|reload */
-function appctl_dpi_daemon(action) {
+appctl_dpi_daemon = function(action) {
 	if (action == "stop") {
 		let pid = appctl_dpi_pid();
 		if (pid != "") cmd_output(sprintf("kill %s 2>/dev/null", pid));
@@ -974,7 +974,7 @@ function appctl_dpi_daemon(action) {
 		return;
 	}
 	cmd_output(sprintf("%s & echo $! > %s", DPI_DAEMON, DPI_PIDFILE));
-}
+};
 
 /* DNS 出口锁定（精准模式）：把客户端侧的 53 重定向到本机 dnsmasq，
    拦截 DoT(853) 与知名公共 DoH 的 443，防止 App 用内置 HTTPDNS/私有 DNS
@@ -5608,7 +5608,7 @@ relay_mode_apply = function() {
 // 自动选中本机全部主网络 SSID，并按默认 k/v/r 参数下发一次。
 // 注意：ucode 的函数声明不做提升，本函数必须定义在 wifi_ifaces /
 // member_list / apply_roam_local / applied_kvr 之后。
-function roam_default_init() {
+roam_default_init = function() {
 	let cur = uci.cursor();
 	cur.load("wifiroam");
 	if (int(cur.get("wifiroam", "roam", "config_ver") ?? "0") != 0) return;
@@ -5636,7 +5636,7 @@ function roam_default_init() {
 		             kvr: applied_kvr(roam.ssids) } ],
 	};
 	log(sprintf("roam defaults enabled for %d SSID(s)", length(ssids)));
-}
+};
 
 function main() {
 	srand(time());
