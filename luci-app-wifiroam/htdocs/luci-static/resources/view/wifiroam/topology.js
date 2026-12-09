@@ -10,6 +10,7 @@
 'require ui';
 'require poll';
 'require dom';
+'require fs';
 'require wifiroam.common as wr';
 'require wifiroam.oui as oui';
 'require wifiroam.logos as logos';
@@ -33,9 +34,9 @@ var LAY = {
 var THEMES = {
     classic: {
         label: 'Classic',
-        ap: 'icon',
-        client: 'card',
-        linkTop: 86,
+        ap: 'card',
+        client: 'badge',
+        linkTop: 52,
         apG: ['#ffffff', '#e3edfb'],
         capG: ['#ffffff', '#dff2e3'],
         apStroke: '#1565c0',
@@ -64,6 +65,9 @@ var THEMES = {
     },
 };
 var THEME_IDS = ['classic', 'map', 'minimal'];
+var FLOORPLAN_FILE = '/etc/wifiroam_topomap.json';
+var FLOORPLAN_KEY = 'wr.topomap';
+var FLOORPLAN_MAX_SIDE = 1600;
 function themeColor(names, fallback) {
     var cs = window.getComputedStyle(document.documentElement);
     for (var i = 0; i < names.length; i++) {
@@ -304,6 +308,12 @@ return view.extend({
     fetchSeq: 0,
     appctlReq: 0,
     appctlSaving: 0,
+    floorplan: null,
+    floorplanLoaded: false,
+    floorplanLoading: null,
+    _mapDrag: false,
+    _mapDragPos: null,
+    _mapSaveTimer: null,
     load: function () {
         return Promise.all([
             safeCall('topology'),
@@ -1314,10 +1324,364 @@ return view.extend({
         });
         g.appendChild(tg);
     },
+    // ---- Floor plan ("Map") mode ----
+    loadFloorplan: function () {
+        var self = this;
+        if (this.floorplanLoaded) return Promise.resolve(this.floorplan);
+        if (this.floorplanLoading) return this.floorplanLoading;
+        this.floorplanLoading = Promise.resolve()
+            .then(function () {
+                return fs.read(FLOORPLAN_FILE);
+            })
+            .then(function (txt) {
+                return JSON.parse(txt);
+            })
+            .catch(function () {
+                try {
+                    var raw = window.localStorage.getItem(FLOORPLAN_KEY);
+                    return raw ? JSON.parse(raw) : null;
+                } catch (e) {
+                    return null;
+                }
+            })
+            .then(function (fp) {
+                self.floorplan = fp && typeof fp === 'object' ? fp : null;
+                self.floorplanLoaded = true;
+                self.floorplanLoading = null;
+                return self.floorplan;
+            });
+        return this.floorplanLoading;
+    },
+    saveFloorplan: function () {
+        var data = JSON.stringify(this.floorplan || {});
+        try {
+            window.localStorage.setItem(FLOORPLAN_KEY, data);
+        } catch (e) {}
+        return Promise.resolve()
+            .then(function () {
+                return fs.write(FLOORPLAN_FILE, data, 384);
+            })
+            .catch(function () {
+                return null;
+            });
+    },
+    floorplanAps: function () {
+        var nodes = (this.topo && this.topo.nodes) || [];
+        return nodes.filter(function (n) {
+            return n.type === 'ap';
+        });
+    },
+    floorplanRoot: function (aps) {
+        var root = null;
+        aps.forEach(function (a) {
+            if (!root && a.role === 'cap') root = a;
+        });
+        return root || aps[0] || null;
+    },
+    mapPosition: function (a, aps) {
+        var saved = this.floorplan && this.floorplan.nodes && this.floorplan.nodes[a.id];
+        if (saved && typeof saved.x === 'number' && typeof saved.y === 'number')
+            return { x: saved.x, y: saved.y };
+        var root = this.floorplanRoot(aps);
+        if (a === root) return { x: 50, y: 48 };
+        var subs = aps.filter(function (x) {
+            return x !== root;
+        });
+        var i = Math.max(0, subs.indexOf(a));
+        return { x: 18 + (i % 3) * 32, y: 74 + Math.floor(i / 3) * 14 };
+    },
+    saveMapPosition: function (a, p) {
+        if (!this.floorplan) this.floorplan = { v: 1, nodes: {} };
+        if (!this.floorplan.nodes) this.floorplan.nodes = {};
+        this.floorplan.nodes[a.id] = {
+            x: Math.round(p.x * 10) / 10,
+            y: Math.round(p.y * 10) / 10,
+        };
+        this.floorplan.updated = Math.floor(Date.now() / 1000);
+        var self = this;
+        if (this._mapSaveTimer) window.clearTimeout(this._mapSaveTimer);
+        this._mapSaveTimer = window.setTimeout(function () {
+            self._mapSaveTimer = null;
+            self.saveFloorplan();
+        }, 450);
+    },
+    floorplanImportControls: function (label, large) {
+        var self = this;
+        var input = E('input', {
+            type: 'file',
+            accept: 'image/*',
+            style: 'display:none',
+            change: function (ev) {
+                var file = ev.target.files && ev.target.files[0];
+                ev.target.value = '';
+                self.importFloorplan(file);
+            },
+        });
+        var btn = E(
+            'button',
+            {
+                class: 'btn cbi-button-positive' + (large ? ' wr-map-import-lg' : ''),
+                click: function () {
+                    input.click();
+                },
+            },
+            label,
+        );
+        return E('span', { class: 'wr-map-import' }, [btn, input]);
+    },
+    importFloorplan: function (file) {
+        var self = this;
+        if (!file) return;
+        if (!/^image\//.test(file.type || '')) {
+            wr.notify('danger', _('Please choose an image file'));
+            return;
+        }
+        if (file.size > 15 * 1024 * 1024) {
+            wr.notify('danger', _('The image is too large (max 15 MB)'));
+            return;
+        }
+        var reader = new FileReader();
+        reader.onerror = function () {
+            wr.notify('danger', _('Failed to import the image'));
+        };
+        reader.onload = function () {
+            var img = new Image();
+            img.onerror = function () {
+                wr.notify('danger', _('Failed to import the image'));
+            };
+            img.onload = function () {
+                try {
+                    var scale = Math.min(1, FLOORPLAN_MAX_SIDE / Math.max(img.width, img.height));
+                    var w = Math.max(1, Math.round(img.width * scale));
+                    var h = Math.max(1, Math.round(img.height * scale));
+                    var cv = document.createElement('canvas');
+                    cv.width = w;
+                    cv.height = h;
+                    var ctx = cv.getContext('2d');
+                    ctx.fillStyle = '#ffffff';
+                    ctx.fillRect(0, 0, w, h);
+                    ctx.drawImage(img, 0, 0, w, h);
+                    self.floorplan = {
+                        v: 1,
+                        image: cv.toDataURL('image/jpeg', 0.82),
+                        w: w,
+                        h: h,
+                        nodes: (self.floorplan && self.floorplan.nodes) || {},
+                        updated: Math.floor(Date.now() / 1000),
+                    };
+                    self.floorplanLoaded = true;
+                    self.saveFloorplan().then(function () {
+                        wr.notify('success', _('Floor plan imported'));
+                        self.redraw();
+                    });
+                } catch (e) {
+                    wr.notify('danger', _('Failed to import the image'));
+                }
+            };
+            img.src = reader.result;
+        };
+        reader.readAsDataURL(file);
+    },
+    removeFloorplan: function () {
+        var self = this;
+        if (!window.confirm(_('Remove the floor plan?'))) return;
+        this.floorplan = null;
+        this.floorplanLoaded = true;
+        try {
+            window.localStorage.removeItem(FLOORPLAN_KEY);
+        } catch (e) {}
+        Promise.resolve()
+            .then(function () {
+                return fs.remove(FLOORPLAN_FILE);
+            })
+            .catch(function () {
+                return self.saveFloorplan();
+            })
+            .then(function () {
+                self.redraw();
+            });
+    },
+    floorplanEmpty: function () {
+        var icon = svg('svg', { viewBox: '0 0 64 64', width: 56, height: 56 });
+        [
+            ['rect', { x: 8, y: 8, width: 48, height: 48, rx: 4 }],
+            ['line', { x1: 30, y1: 8, x2: 30, y2: 34 }],
+            ['line', { x1: 8, y1: 34, x2: 56, y2: 34 }],
+            ['line', { x1: 30, y1: 34, x2: 30, y2: 42 }],
+        ].forEach(function (d) {
+            icon.appendChild(svg(d[0], d[1]));
+        });
+        return E('div', { class: 'wr-map-empty' }, [
+            E('div', { class: 'wr-map-empty-icon' }, icon),
+            E('h3', {}, _('No floor plan imported yet')),
+            E(
+                'p',
+                {},
+                _(
+                    'Import a floor plan image, then drag the main and member APs to their rooms.',
+                ),
+            ),
+            this.floorplanImportControls(_('Import floor plan'), true),
+        ]);
+    },
+    floorplanNode: function (a, aps, root) {
+        var self = this;
+        var p = this.mapPosition(a, aps);
+        var online = a.online !== false;
+        var node = E(
+            'div',
+            {
+                class: 'wr-map-node' + (a === root ? ' wr-map-node-cap' : ''),
+                tabindex: '0',
+                title: _('Drag to reposition'),
+                style: 'left:' + p.x + '%;top:' + p.y + '%;',
+            },
+            [
+                E('div', { class: 'wr-map-node-head' }, [
+                    E('span', { class: 'wr-map-dot' + (online ? ' wr-on' : '') }),
+                    E('b', {}, a.name || a.id || _('AP')),
+                    a.self ? E('span', { class: 'wr-map-self' }, _('(this device)')) : null,
+                ]),
+                E('div', { class: 'wr-map-node-meta' }, [
+                    wr.roleBadge(a.role),
+                    a.ip ? E('span', {}, a.ip) : null,
+                ]),
+                E('div', { class: 'wr-map-node-foot' }, [
+                    E('span', {}, (a.clients || []).length + ' ' + _('Clients')),
+                    a.uplink
+                        ? E('span', {}, a.uplink.type === 'wired' ? _('Wired') : _('Wireless'))
+                        : null,
+                ]),
+            ],
+        );
+        node.addEventListener('pointerdown', function (ev) {
+            self.startMapDrag(ev, node, a);
+        });
+        return node;
+    },
+    startMapDrag: function (ev, node, a) {
+        if (ev.button != null && ev.button !== 0) return;
+        ev.preventDefault();
+        var self = this;
+        var canvas = node.parentNode;
+        var sx = ev.clientX;
+        var sy = ev.clientY;
+        var moved = false;
+        var pos = null;
+        this._mapDrag = true;
+        node.classList.add('wr-dragging');
+        function clamp(v) {
+            return Math.max(5, Math.min(95, v));
+        }
+        function onMove(e) {
+            if (!moved && Math.abs(e.clientX - sx) + Math.abs(e.clientY - sy) < 4) return;
+            moved = true;
+            var rect = canvas.getBoundingClientRect();
+            var x = clamp(((e.clientX - rect.left) / rect.width) * 100);
+            var y = clamp(((e.clientY - rect.top) / rect.height) * 100);
+            pos = { x: x, y: y };
+            node.style.left = x + '%';
+            node.style.top = y + '%';
+        }
+        function finish() {
+            window.removeEventListener('pointermove', onMove);
+            window.removeEventListener('pointerup', finish);
+            window.removeEventListener('pointercancel', finish);
+            node.classList.remove('wr-dragging');
+            self._mapDrag = false;
+            if (moved && pos) {
+                self.saveMapPosition(a, pos);
+                self.redraw();
+            } else {
+                self.openDetail(a);
+            }
+        }
+        window.addEventListener('pointermove', onMove);
+        window.addEventListener('pointerup', finish);
+        window.addEventListener('pointercancel', finish);
+    },
+    renderFloorplan: function (box) {
+        var self = this;
+        if (!this.floorplanLoaded && !this.floorplanLoading) {
+            this.loadFloorplan().then(function () {
+                self.redraw();
+            });
+        }
+        if (this.floorplanLoading || !this.floorplanLoaded) {
+            dom.content(box, E('div', { class: 'wr-empty' }, _('Loading floor plan...')));
+            this.updateChrome();
+            return;
+        }
+        if (!this.floorplan || !this.floorplan.image) {
+            dom.content(box, this.floorplanEmpty());
+            this.updateChrome();
+            return;
+        }
+        var aps = this.floorplanAps();
+        var root = this.floorplanRoot(aps);
+        var links = E('svg', {
+            class: 'wr-map-links',
+            viewBox: '0 0 100 100',
+            preserveAspectRatio: 'none',
+        });
+        if (root) {
+            var rp = this.mapPosition(root, aps);
+            aps.forEach(function (a) {
+                if (a === root) return;
+                var p = self.mapPosition(a, aps);
+                var wifi = a.uplink && a.uplink.type === 'wireless';
+                links.appendChild(
+                    svg('line', {
+                        x1: rp.x,
+                        y1: rp.y,
+                        x2: p.x,
+                        y2: p.y,
+                        class: 'wr-map-link' + (wifi ? ' wr-wifi' : ''),
+                    }),
+                );
+            });
+        }
+        var canvas = E('div', { class: 'wr-map-canvas' }, [
+            E('img', {
+                class: 'wr-map-img',
+                src: this.floorplan.image,
+                alt: _('Floor plan'),
+                draggable: 'false',
+            }),
+            links,
+        ]);
+        aps.forEach(function (a) {
+            canvas.appendChild(self.floorplanNode(a, aps, root));
+        });
+        var toolbar = E('div', { class: 'wr-map-toolbar' }, [
+            E(
+                'div',
+                { class: 'wr-map-hint' },
+                _(
+                    'Drag the main and member APs onto their rooms. Positions are saved automatically.',
+                ),
+            ),
+            E('div', { class: 'wr-map-actions' }, [
+                this.floorplanImportControls(_('Replace floor plan')),
+                E(
+                    'button',
+                    {
+                        class: 'btn cbi-button-negative',
+                        click: function () {
+                            self.removeFloorplan();
+                        },
+                    },
+                    _('Remove floor plan'),
+                ),
+            ]),
+        ]);
+        dom.content(box, [toolbar, canvas]);
+        this.updateChrome();
+    },
     // ---- Full redraw of the topology SVG + status strip + log ----
     redraw: function () {
         var box = document.getElementById('wr-topo');
-        if (!box || this.modalOpen) return;
+        if (!box || this.modalOpen || this._mapDrag) return;
         if (!this.topo) {
             dom.content(
                 box,
@@ -1329,13 +1693,18 @@ return view.extend({
             );
             return;
         }
-        var lay = this.layout();
-        var pos = lay.pos;
         var self = this;
-        var th = resolveTheme(this.themeId);
         THEME_IDS.forEach(function (id) {
             box.classList.toggle('wr-theme-' + id, THEMES[self.themeId] && id === self.themeId);
         });
+        box.classList.toggle('wr-map-mode', this.themeId === 'map');
+        if (this.themeId === 'map') {
+            this.renderFloorplan(box);
+            return;
+        }
+        var lay = this.layout();
+        var pos = lay.pos;
+        var th = resolveTheme(this.themeId);
         var root = svg('svg', {
             viewBox: '0 0 ' + lay.W + ' ' + lay.H,
             preserveAspectRatio: 'xMidYMin meet',
@@ -1726,6 +2095,9 @@ return view.extend({
             });
         }
         dom.content(box, root);
+        this.updateChrome();
+    },
+    updateChrome: function () {
         var sb = document.getElementById('wr-status');
         if (sb && this.status) dom.content(sb, wr.statusBar(this.status));
         this.renderLog();
@@ -2615,6 +2987,8 @@ return view.extend({
         }
         this.watchTheme();
         poll.add(L.bind(this.fetch, this), 15);
+        if (this.themeId === 'map')
+            this.loadFloorplan().then(L.bind(this.redraw, this));
         /* Draw the already-loaded data immediately instead of waiting for the
          * first poll tick. */
         window.setTimeout(L.bind(this.redraw, this), 0);

@@ -24,7 +24,12 @@
         ],
         "rc": [
           "list"
-        ]
+        ],
+        "file": {
+          "/etc/wifiroam_topomap.json": [
+            "read"
+          ]
+        }
       }
     },
     "write": {
@@ -50,7 +55,12 @@
         ],
         "rc": [
           "init"
-        ]
+        ],
+        "file": {
+          "/etc/wifiroam_topomap.json": [
+            "write"
+          ]
+        }
       }
     }
   }

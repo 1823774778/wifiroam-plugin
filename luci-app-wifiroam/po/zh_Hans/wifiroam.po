@@ -1184,3 +1184,45 @@ msgstr "%d小时 %d分"
 
 
 
+
+msgid "Floor plan"
+msgstr "户型图"
+
+msgid "No floor plan imported yet"
+msgstr "当前未导入户型图"
+
+msgid "Import a floor plan image, then drag the main and member APs to their rooms."
+msgstr "导入户型图后，可拖动主路由和子路由到对应区域。"
+
+msgid "Import floor plan"
+msgstr "导入户型图"
+
+msgid "Replace floor plan"
+msgstr "更换户型图"
+
+msgid "Remove floor plan"
+msgstr "移除户型图"
+
+msgid "Remove the floor plan?"
+msgstr "确定移除户型图吗？"
+
+msgid "Floor plan imported"
+msgstr "户型图已导入"
+
+msgid "Failed to import the image"
+msgstr "图片导入失败"
+
+msgid "Please choose an image file"
+msgstr "请选择图片文件"
+
+msgid "The image is too large (max 15 MB)"
+msgstr "图片过大（最大 15 MB）"
+
+msgid "Drag to reposition"
+msgstr "拖动调整位置"
+
+msgid "Drag the main and member APs onto their rooms. Positions are saved automatically."
+msgstr "拖动主路由/子路由到户型图中的对应区域，位置会自动保存。"
+
+msgid "Loading floor plan..."
+msgstr "正在加载户型图…"
