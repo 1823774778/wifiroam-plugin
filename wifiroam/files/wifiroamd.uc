@@ -4432,7 +4432,24 @@ let api_obj = {
 				state.cfg.cap_ip = "";
 			}
 			save_config();
-			if (r == "cap") roam_default_init();
+			// 运行中切换角色：补齐启动流程里只在进程启动时执行、且与角色
+			// 相关的一次性初始化。否则本机网口/IP（detect_self）、应用管控
+			// 规则与 wifiroam-dpi（appctl_load）仍是启动时的状态，必须重启
+			// 守护进程才生效。
+			detect_self();
+			if (r == "cap") {
+				appctl_load();
+				ban_reload_enabled();
+				roam_default_init();
+			} else {
+				// 降级后清掉 CAP 侧的 nft 集合、DPI 进程和 dnsmasq 的
+				// nftset 引用，避免残留规则继续生效
+				let dirty = appctl_dnsmasq_sync(false);
+				appctl_table_remove();
+				appctl_hw_suspend(false);
+				if (dirty)
+					cmd_output("/etc/init.d/dnsmasq restart >/dev/null 2>&1");
+			}
 			reconfigure();
 			return { ok: true, role: r };
 		},
