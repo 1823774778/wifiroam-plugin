@@ -277,6 +277,8 @@ let state = {
 	kick_last: {},      // macnorm -> 上次强制断开时间
 	net_names: {},      // SAP: CAP 下发的 macnorm -> { hostname, ip }（SAP 无 DHCP，名称需由 CAP 提供）
 	roster: null,       // SAP: CAP 下发的全网络 AP/SSID 概览（用于开启前检查一致展示）
+	cap_last_apply: null,    // SAP: CAP 下发的漫游应用结果（与主 AP 展示一致）
+	cap_last_backhaul: null, // SAP: CAP 下发的回程应用结果
 	appctl: { enabled: false, enhanced: false, strict: false, devices: {}, stats: {}, day: "", online: {}, ndata: {} },
 	ban: { enabled: false, list: [], sig: "", active: {} },
 	_nft_snap: null,    // CAP: 上次 nft 计数快照 { "<mac>|<app>": { pk, by } }
@@ -4176,6 +4178,8 @@ function sap_rx(req) {
 						link.last_pong = time();
 						state.net_names = m.names ?? {};
 						if (m.roster) state.roster = m.roster;
+						if (m.last_apply) state.cap_last_apply = m.last_apply;
+						if (m.last_backhaul) state.cap_last_backhaul = m.last_backhaul;
 						// 让 SAP 侧 status/peers_online 反映 CAP 在线
 						if (link.cap_mac) {
 							let cp = state.peers[link.cap_mac] ??= { clients: {} };
@@ -4379,6 +4383,8 @@ sap_report = function() {
 				link.last_pong = time();
 				if (m?.names) state.net_names = m.names;
 				if (m?.roster) state.roster = m.roster;
+				if (m?.last_apply) state.cap_last_apply = m.last_apply;
+				if (m?.last_backhaul) state.cap_last_backhaul = m.last_backhaul;
 			},
 			cb: function(rc) {
 				// complete 回调：rc == 0 为成功，仅失败/超时才断开重连
@@ -4464,6 +4470,9 @@ function srv_rx(conn, req) {
 				names: state.cfg.role == "cap" ? client_names() : {},
 				// 全网络 AP/SSID 概览：子 AP 的开启前检查与主 AP 保持一致
 				roster: state.cfg.role == "cap" ? ap_overview() : null,
+				// 应用结果同步：子 AP 页面展示与主 AP 相同的漫游/回程结果表
+				last_apply: state.cfg.role == "cap" ? state.last_apply : null,
+				last_backhaul: state.cfg.role == "cap" ? state.last_backhaul : null,
 			});
 			if ((args.alias_ver ?? 0) < state.aliases.ver)
 				push_aliases_to(mn);
@@ -4533,7 +4542,9 @@ function srv_rx(conn, req) {
 		req.reply({ ok: true, alias_ver: state.aliases.ver,
 		            roam_ver: roam.config_ver, backhaul_ver: bh.config_ver,
 		            names: state.cfg.role == "cap" ? client_names() : {},
-		            roster: state.cfg.role == "cap" ? ap_overview() : null });
+		            roster: state.cfg.role == "cap" ? ap_overview() : null,
+		            last_apply: state.cfg.role == "cap" ? state.last_apply : null,
+		            last_backhaul: state.cfg.role == "cap" ? state.last_backhaul : null });
 		break;
 	}
 	case "report_event":
@@ -4942,8 +4953,13 @@ let api_obj = {
 				roam: current_roam_cfg(),
 				backhaul: current_backhaul_cfg(),
 				alias_ver: state.aliases.ver,
-				last_apply: state.last_apply,
-				last_backhaul: state.last_backhaul,
+				// SAP 自身不产生这些结果，用 CAP 下发的同一份数据展示
+				last_apply: state.cfg.role == "sap"
+					? (state.cap_last_apply ?? state.last_apply) : state.last_apply,
+				last_backhaul: state.cfg.role == "sap"
+					? (state.cap_last_backhaul ?? state.last_backhaul) : state.last_backhaul,
+				results_from_cap: state.cfg.role == "sap" &&
+					(state.cap_last_apply != null || state.cap_last_backhaul != null),
 			};
 		},
 	},

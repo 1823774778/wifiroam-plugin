@@ -601,6 +601,9 @@ msgstr "自动（优先 5GHz）"
 msgid "Backhaul Apply Result"
 msgstr "回程应用结果"
 
+msgid "Results reported by the main AP."
+msgstr "结果由主路由上报。"
+
 msgid "Backhaul SSID must not be empty."
 msgstr "回程 SSID 不能为空。"
 

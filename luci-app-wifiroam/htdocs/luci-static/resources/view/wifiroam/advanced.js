@@ -198,6 +198,7 @@ return view.extend({
         if (pending) head += ' — ' + _('%d AP(s) still pending').format(pending);
         return E('div', { class: 'cbi-section' }, [
             E('h3', {}, head),
+            this.resultsSourceHint(),
             E(
                 'table',
                 { class: 'table cbi-section-table' },
@@ -210,6 +211,10 @@ return view.extend({
                 ].concat(rows),
             ),
         ]);
+    },
+    resultsSourceHint: function () {
+        if (!this.st || !this.st.results_from_cap) return '';
+        return E('div', { class: 'wr-hint' }, _('Results reported by the main AP.'));
     },
     renderApply: function () {
         var box = document.getElementById('wr-apply');
@@ -245,6 +250,7 @@ return view.extend({
         if (pending) head += ' — ' + _('%d AP(s) still pending').format(pending);
         return E('div', { class: 'cbi-section' }, [
             E('h3', {}, head),
+            self.resultsSourceHint(),
             E(
                 'table',
                 { class: 'table cbi-section-table' },
@@ -610,6 +616,7 @@ return view.extend({
             var sb = document.getElementById('wr-status');
             if (sb) dom.content(sb, wr.statusBar(st));
             self.renderApply();
+            self.renderBackhaulApply();
         });
     },
     // ---- App recognition & statistics ----
