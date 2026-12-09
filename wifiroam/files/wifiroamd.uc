@@ -38,7 +38,7 @@ const BACKHAUL_DEFAULT_SSID = "wifiroam-bh";
 const BACKHAUL_CAPS_PATH = ALIAS_DIR + "/caps.json";
 const BACKHAUL_MODES = [ "auto", "mesh", "wds", "relayd" ];
 // 能力探测逻辑版本：升级探测规则后旧 caps.json 必须失效重算
-const CAPS_VER = 5;
+const CAPS_VER = 6;
 // 配对时改中继 AP 模式前的接口备份，退出组网时据此恢复
 const RELAY_BACKUP_PATH = ALIAS_DIR + "/relay_backup.json";
 
@@ -3680,7 +3680,16 @@ function caps_pkg_sig() {
 // relayd 配置模板：部分固件的 relayd 包不带 /etc/config/relayd，
 // 这里按最小可用结构生成一个（默认关闭，选择中继回程时才启用）。
 function ensure_relayd_conf() {
-	if (fs.access("/etc/config/relayd")) return true;
+	if (!fs.access("/etc/config/relayd")) {
+		// 部分固件的 relayd 包不带默认 UCI 文件；cursor.load() 在文件
+		// 不存在时会失败，直接写最小模板再交给后续 cursor 更新。
+		fs.writefile("/etc/config/relayd",
+			"config relay 'wifiroam_relay'\n" +
+			"\toption enabled '0'\n" +
+			"\toption local 'lan'\n" +
+			"\toption master 'wifiroam_bh'\n");
+		return fs.access("/etc/config/relayd");
+	}
 	let rc = uci.cursor();
 	rc.load("relayd");
 	if (rc.get("relayd", "wifiroam_relay") == null &&
@@ -3994,7 +4003,7 @@ function apply_backhaul_local(bh, role) {
 	                "disabled", "ifname" ])
 		if (exists) cur.delete("wireless", BACKHAUL_SECTION, k);
 
-	let ok = true;
+	let ok = true, relay_err = null;
 	if (!bh.enabled || mode == "wired_only") {
 		if (exists) cur.delete("wireless", BACKHAUL_SECTION);
 		backhaul_relay_cleanup(cur);
@@ -4042,12 +4051,14 @@ function apply_backhaul_local(bh, role) {
 				if (nc.get("network", "wifiroam_bh") == null &&
 				    !nc.set("network", "wifiroam_bh", "interface")) {
 					ok = false;
+					relay_err = "network_section";
 				} else {
 					nc.set("network", "wifiroam_bh", "proto", "none");
 					nc.commit("network");
 				}
 				if (!ensure_relayd_conf()) {
 					ok = false;
+					relay_err = relay_err ?? "relayd_template";
 				} else {
 					// 使用独立 section，避免覆盖用户已有的 relay 配置
 					let rc = uci.cursor();
@@ -4115,7 +4126,8 @@ function apply_backhaul_local(bh, role) {
 		sprintf("ver=%d %s%s", ver, mode,
 		        mode == "mesh" ? " ch=" + ch : ""));
 	return { ok: ok, ver, mode, channel: ch, band,
-	         fallback: mode != requested, error: ok ? null : "relayd_template" };
+	         fallback: mode != requested,
+	         error: ok ? null : (relay_err ?? "relayd_template") };
 }
 
 // 数据面验证：WDS/relayd 关联成功不代表二层桥接可用。SAP 只有在 lan
