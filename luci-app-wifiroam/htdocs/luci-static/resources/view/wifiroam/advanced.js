@@ -368,9 +368,9 @@ return view.extend({
         }
         function autoMode() {
             if (!caps.wireless) return 'wired_only';
-            if (capOk('mesh') && caps.combo && caps.combo.ap_plus_mesh) return 'mesh';
-            if (capOk('wds') && caps.combo && caps.combo.ap_plus_sta) return 'wds';
-            if (capOk('relayd') && caps.combo && caps.combo.ap_plus_sta) return 'relayd';
+            if (capOk('mesh')) return 'mesh';
+            if (capOk('wds')) return 'wds';
+            if (capOk('relayd')) return 'relayd';
             return 'wired_only';
         }
         function modeLabel(m) {
@@ -421,15 +421,13 @@ return view.extend({
         var modeOpts = [ E('option', { value: 'auto' }, _('Auto (recommended)')) ];
         ['mesh', 'wds', 'relayd'].forEach(function (m) {
             var ok = capOk(m);
-            var attrs = { value: m };
-            if (!ok) attrs.disabled = 'disabled';
+            // 不锁死选项：能力探测只作参考，手动选择后仍会下发并由运行时自检判定
             modeOpts.push(
-                E('option', attrs, modeLabel(m) + (ok ? '' : ' — ' + capText(m))),
+                E('option', { value: m }, modeLabel(m) + (ok ? '' : ' — ' + capText(m))),
             );
         });
         var bhMode = E('select', { class: 'cbi-input-select' }, modeOpts);
         var wanted = src.mode || 'auto';
-        if (wanted !== 'auto' && !capOk(wanted)) wanted = 'auto';
         bhMode.value = wanted;
 
         var descEl = E('div', { class: 'wr-hint' });
@@ -441,7 +439,12 @@ return view.extend({
                 modeHint.textContent =
                     _('Detected mode') + ': ' + modeLabel(am) +
                     (cc[am] ? ' — ' + capText(am) : ' — ' + _('Wired backhaul only'));
-            else modeHint.textContent = capText(m);
+            else
+                modeHint.textContent =
+                    capText(m) +
+                    (capOk(m)
+                        ? ''
+                        : ' — ' + _('Will still be applied and verified at runtime.'));
             var desc =
                 m === 'mesh'
                     ? _('Mesh backhaul: both ends must use the same channel and subnet; 802.11r is supported; single-hop throughput is roughly halved.')

@@ -34,6 +34,8 @@ const BACKHAUL_SECTION = "wifiroam_bh";
 const BACKHAUL_DEFAULT_SSID = "wifiroam-bh";
 const BACKHAUL_CAPS_PATH = ALIAS_DIR + "/caps.json";
 const BACKHAUL_MODES = [ "auto", "mesh", "wds", "relayd" ];
+// 能力探测逻辑版本：升级探测规则后旧 caps.json 必须失效重算
+const CAPS_VER = 2;
 
 // 终端历史、固定 AP、定时断网
 const DEVICES_PATH = ALIAS_DIR + "/devices.json";
@@ -3478,6 +3480,10 @@ function caps_kernel() {
 	return trim(fs.readfile("/proc/sys/kernel/osrelease") ?? "");
 }
 
+// wpad 变体判定。apk 的包名是 name-version（版本号直接跟在名称后），
+// opkg 的 name 与版本分列，因此两种格式都要识别，不能只匹配无版本名。
+// 完整版（wpad / wpad-<ssl>）与 wpad-mesh-* 都编译了 802.11s；
+// wpad-basic-* 与 wpad-mini 没有。
 function caps_wpad_mesh() {
 	let out = "";
 	if (fs.access("/usr/bin/apk") || fs.access("/sbin/apk"))
@@ -3487,10 +3493,12 @@ function caps_wpad_mesh() {
 	let full = false;
 	for (let line in split(out, "\n")) {
 		let n = trim(line);
-		if (!match(n, /^wpad/) || match(n, /basic/)) continue;
-		if (match(n, /mesh/) || n == "wpad" ||
-		    match(n, /^wpad-(openssl|wolfssl|mbedtls)$/))
-			full = true;
+		if (n == "") continue;
+		// 排除精简版后，其余 wpad 变体（wpad / wpad-<ssl> / wpad-mesh-* / wpad-full）
+		// 都带 802.11s 支持；apk 的包名后面紧跟 -版本号，无需拆版本。
+		if (!match(n, /^wpad/)) continue;
+		if (match(n, /^wpad-basic/) || match(n, /^wpad-mini/)) continue;
+		full = true;
 	}
 	return full;
 }
@@ -3612,14 +3620,45 @@ function caps_sys_driver_sig() {
 	return join("|", parts);
 }
 
+// 无线/中继相关组件的时间戳签名：安装或卸载 wpad-mesh、relayd 后
+// mtime 变化，缓存随之失效，用户装完包刷新页面即可看到新能力。
+function caps_pkg_sig() {
+	let parts = [];
+	for (let p in [ "/usr/sbin/wpad", "/usr/sbin/hostapd",
+	                "/etc/init.d/wpad", "/usr/sbin/relayd",
+	                "/etc/init.d/relayd", "/etc/config/relayd" ]) {
+		let st = null;
+		try { st = fs.stat(p); } catch (e) {}
+		push(parts, p + ":" + (st ? (st.mtime ?? 0) : 0));
+	}
+	return join("|", parts);
+}
+
+// relayd 配置模板：部分固件的 relayd 包不带 /etc/config/relayd，
+// 这里按最小可用结构生成一个（默认关闭，选择中继回程时才启用）。
+function ensure_relayd_conf() {
+	if (fs.access("/etc/config/relayd")) return true;
+	let rc = uci.cursor();
+	rc.load("relayd");
+	if (rc.get("relayd", "wifiroam_relay") == null &&
+	    !rc.set("relayd", "wifiroam_relay", "relay"))
+		return false;
+	rc.set("relayd", "wifiroam_relay", "enabled", "0");
+	rc.set("relayd", "wifiroam_relay", "local", "lan");
+	rc.set("relayd", "wifiroam_relay", "master", "wifiroam_bh");
+	return rc.commit("relayd");
+}
+
 function backhaul_caps(force) {
 	let kernel = caps_kernel();
 	let sys_sig = caps_sys_driver_sig();
+	let pkg_sig = caps_pkg_sig();
 	if (!force) {
 		try {
 			let cached = json(fs.readfile(BACKHAUL_CAPS_PATH) ?? "null");
-			if (type(cached) == "object" && cached.kernel == kernel &&
-			    cached.sys_sig == sys_sig) {
+			if (type(cached) == "object" && cached.caps_ver == CAPS_VER &&
+			    cached.kernel == kernel && cached.sys_sig == sys_sig &&
+			    cached.pkg_sig == pkg_sig) {
 				let valid = true;
 				for (let phy in cached.phy_ids ?? [])
 					if (!fs.access("/sys/class/ieee80211/" + phy))
@@ -3639,8 +3678,8 @@ function backhaul_caps(force) {
 			wds: { ok: false, reason: "未检测到无线网卡" },
 			relayd: { ok: false, reason: "未检测到无线网卡" },
 		},
-		combo: { ap_plus_mesh: false, ap_plus_sta: false },
-		ts: time(), kernel, sig, sys_sig,
+		combo: { ap_plus_mesh: false, ap_plus_sta: false, declared: false },
+		ts: time(), kernel, sig, sys_sig, pkg_sig, caps_ver: CAPS_VER,
 	};
 	if (!length(fs.glob("/sys/class/ieee80211/*"))) {
 		fs.mkdir(ALIAS_DIR);
@@ -3665,12 +3704,13 @@ function backhaul_caps(force) {
 		if (d != "") drivers[d] = true;
 	}
 	caps.driver = join(",", keys(drivers));
-	let has_mesh_point = false, has_apvlan = false;
+	let has_mesh_point = false, has_ap = false;
 	for (let p in phys) {
 		push(caps.phy_ids, p.phy);
 		if (index(p.modes, "mesh point") >= 0) has_mesh_point = true;
-		if (index(p.modes, "ap/vlan") >= 0) has_apvlan = true;
+		if (index(p.modes, "ap") >= 0) has_ap = true;
 		let ci = caps_combo_info(p.combos);
+		if (length(p.combos)) caps.combo.declared = true;
 		if (ci.ap_plus_mesh) caps.combo.ap_plus_mesh = true;
 		if (ci.ap_plus_sta) caps.combo.ap_plus_sta = true;
 		let names = [];
@@ -3682,33 +3722,39 @@ function backhaul_caps(force) {
 		});
 	}
 	let wpad_mesh = caps_wpad_mesh();
+	// 驱动未上报组合信息时不据此否决，交给运行时自检判断
+	let combo_unknown = !caps.combo.declared;
 	if (!has_mesh_point)
 		caps.caps.mesh = { ok: false, reason: "驱动未声明 mesh point 接口" };
 	else if (!wpad_mesh)
 		caps.caps.mesh = { ok: false, reason: "wpad 未包含 mesh 支持" };
-	else if (!caps.combo.ap_plus_mesh)
+	else if (!caps.combo.ap_plus_mesh && !combo_unknown)
 		caps.caps.mesh = { ok: false, reason: "接口组合不支持 AP+mesh 并发" };
 	else
 		caps.caps.mesh = { ok: true, reason: "支持 802.11s" };
 
-	if (!has_apvlan)
-		caps.caps.wds = { ok: false, reason: "驱动未声明 AP/VLAN 接口" };
-	else if (!caps.combo.ap_plus_sta)
-		caps.caps.wds = { ok: false, reason: "接口组合不支持 AP+STA 并发" };
+	// WDS 只需要 AP 接口带 4 地址（wds=1），不依赖 AP/VLAN 模式。
+	// 不少驱动（含 ath11k）不声明 AP/VLAN 但 WDS 可用，因此以 AP 能力
+	// 为门槛，实际可用性由应用后的运行时自检判定。
+	if (!has_ap)
+		caps.caps.wds = { ok: false, reason: "驱动未声明 AP 接口" };
 	else
-		caps.caps.wds = { ok: true, reason: "支持 WDS（AP/VLAN + 运行时自检）" };
+		caps.caps.wds = { ok: true, reason: "支持 WDS（AP + 运行时自检）" };
 
 	let relayd_bin = fs.access("/etc/init.d/relayd") ||
 	                 fs.access("/usr/sbin/relayd");
-	let relayd_cfg = fs.access("/etc/config/relayd");
-	if (!relayd_bin)
+	if (!relayd_bin) {
 		caps.caps.relayd = { ok: false, reason: "未检测到 relayd" };
-	else if (!relayd_cfg)
-		caps.caps.relayd = { ok: false, reason: "未检测到 relayd 配置模板" };
-	else if (!caps.combo.ap_plus_sta)
-		caps.caps.relayd = { ok: false, reason: "接口组合不支持 AP+STA 并发" };
-	else
-		caps.caps.relayd = { ok: true, reason: "relayd 可用" };
+	} else {
+		// 配置模板缺失时自动生成，安装 relayd 即可直接选用
+		let relayd_cfg = ensure_relayd_conf();
+		if (!relayd_cfg)
+			caps.caps.relayd = { ok: false, reason: "无法创建 relayd 配置模板" };
+		else if (!caps.combo.ap_plus_sta && !combo_unknown)
+			caps.caps.relayd = { ok: false, reason: "接口组合不支持 AP+STA 并发" };
+		else
+			caps.caps.relayd = { ok: true, reason: "relayd 可用" };
+	}
 
 	fs.mkdir(ALIAS_DIR);
 	fs.writefile(BACKHAUL_CAPS_PATH, sprintf("%J", caps));
@@ -3727,9 +3773,14 @@ function backhaul_caps_mark(mode, reason) {
 
 function backhaul_mode_ok(caps, mode) {
 	if (mode == "wired_only") return true;
-	if (mode == "mesh") return caps.caps.mesh.ok && caps.combo.ap_plus_mesh;
-	if (mode == "wds") return caps.caps.wds.ok && caps.combo.ap_plus_sta;
-	if (mode == "relayd") return caps.caps.relayd.ok && caps.combo.ap_plus_sta;
+	if (!caps.wireless) return false;
+	if (mode == "mesh")
+		return caps.caps.mesh.ok &&
+		       (caps.combo.ap_plus_mesh || !caps.combo.declared);
+	if (mode == "wds") return caps.caps.wds.ok;
+	if (mode == "relayd")
+		return caps.caps.relayd.ok &&
+		       (caps.combo.ap_plus_sta || !caps.combo.declared);
 	return false;
 }
 
@@ -3815,12 +3866,11 @@ function apply_backhaul_local(bh, role) {
 			mode = bh.active_mode;
 		else
 			mode = select_backhaul_mode(caps, "auto") ?? "wired_only";
-	} else if (mode != "wired_only" && !backhaul_mode_ok(caps, mode))
-		return { ok: false, error: "mode_unavailable",
-		         reason: (caps.caps[mode] && caps.caps[mode].reason) || "" };
-	if (mode == "relayd" && role == "sap" && !fs.access("/etc/config/relayd"))
-		return { ok: false, error: "relayd_template",
-		         reason: "未检测到 relayd 配置模板" };
+	} else if (mode != "wired_only" && mode == "relayd" &&
+	           !fs.access("/etc/init.d/relayd") && !fs.access("/usr/sbin/relayd"))
+		// 手动指定的 mesh/wds 即使能力探测不通过也照常下发，
+		// 由应用后的运行时自检决定是否降级；只有 relayd 缺二进制无法伪造。
+		return { ok: false, error: "relayd_missing", reason: "未检测到 relayd" };
 
 	let cur = uci.cursor();
 	cur.load("wireless");
@@ -3895,15 +3945,19 @@ function apply_backhaul_local(bh, role) {
 					nc.set("network", "wifiroam_bh", "proto", "none");
 					nc.commit("network");
 				}
-				let rc = uci.cursor();
-				rc.load("relayd");
-				let rsid = null;
-				rc.foreach("relayd", "relay", function(s) {
-					if (rsid == null) rsid = s[".name"];
-				});
-				if (rsid == null) {
+				if (!ensure_relayd_conf()) {
 					ok = false;
 				} else {
+					let rc = uci.cursor();
+					rc.load("relayd");
+					let rsid = null;
+					rc.foreach("relayd", "relay", function(s) {
+						if (rsid == null) rsid = s[".name"];
+					});
+					if (rsid == null) {
+						rsid = "wifiroam_relay";
+						rc.set("relayd", rsid, "relay");
+					}
 					rc.set("relayd", rsid, "enabled", "1");
 					rc.set("relayd", rsid, "local", "lan");
 					rc.set("relayd", rsid, "master", "wifiroam_bh");
@@ -3979,7 +4033,8 @@ backhaul_selfcheck = function(mode, ver, role, tries) {
 		push_event("backhaul_selfcheck", "", sprintf("%s ok", mode));
 		return;
 	}
-	if (tries < 6) {
+	// 无线关联 + 802.11s 建链在低端设备上可能超过 30s，给到约 60s
+	if (tries < 12) {
 		uloop.timer(5000, function() {
 			backhaul_selfcheck(mode, ver, role, tries + 1);
 		});
@@ -5357,11 +5412,8 @@ let api_obj = {
 				return { ok: false, error: "not_cap" };
 			let mode = a.mode ?? "auto";
 			if (index(BACKHAUL_MODES, mode) < 0) mode = "auto";
-			let caps = backhaul_caps(false);
-			if (a.enabled && mode != "auto" &&
-			    !backhaul_mode_ok(caps, mode))
-				return { ok: false, error: "mode_unavailable",
-				         reason: (caps.caps[mode] && caps.caps[mode].reason) || "" };
+			// 手动选择的方式不做能力否决：允许用户在探测不准时强制尝试，
+			// 由 apply_backhaul_local 下发后由运行时自检判定成败。
 			let prev = current_backhaul_cfg();
 			let ssid = (a.ssid ?? "") != "" ? a.ssid : BACKHAUL_DEFAULT_SSID;
 			let key = a.key ?? "";

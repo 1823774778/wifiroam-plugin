@@ -24,10 +24,11 @@
 回程方式不再是写死的 WDS，而是运行时探测本机能力后按 **802.11s mesh → WDS → relayd → 仅有线** 的顺序选择：
 
 - 探测来源：`iw phy` 的接口模式与接口组合、`/sys/class/ieee80211`、驱动名、wpad 变体、relayd 组件与配置模板。
-- 结果缓存到 `/etc/wifiroam/caps.json`；内核、无线 PHY 或驱动名变化时自动失效重算。
-- 应用后自检（mesh 看 peer、WDS 看链路/station、relayd 看进程与链路），失败会标记该驱动下此方式不可用并自动降级。
+- 结果缓存到 `/etc/wifiroam/caps.json`；探测规则版本、内核、无线 PHY、驱动名或 wpad/relayd 组件的时间戳变化时自动失效重算，装完 `wpad-mesh`、`relayd` 刷新页面即可生效。
+- WDS 只要求驱动声明 AP 接口（不要求 AP/VLAN 模式），实际可用性由应用后的自检判定；驱动未上报接口组合信息时也不据此否决 mesh/relayd。
+- 应用后自检（mesh 看 peer、WDS 看链路/station、relayd 看进程与链路）约 60s 内完成，失败会标记该方式不可用并自动降级。
 - mesh 由 CAP 固定信道并随回程配置下发，保证两端同信道；单 radio 设备会复用主 radio，可能触发主 Wi-Fi 短时重启。
-- relayd 分支只在系统已存在 `/etc/config/relayd` 模板时启用；没有模板时只做能力展示并降级为 mesh/WDS/仅有线，避免写入不完整的 relay 配置。
+- relayd 组件存在但缺少 `/etc/config/relayd` 时会自动生成最小配置模板；手动选择的回程方式不会被能力探测否决，仍会下发并由运行时自检判定。
 - 没有无线网卡（如 x86 软路由）时自动判定为仅有线回程。
 
 ## 工作原理

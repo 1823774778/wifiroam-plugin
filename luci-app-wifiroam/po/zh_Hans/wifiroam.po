@@ -568,6 +568,9 @@ msgstr "探测结果"
 msgid "Wired backhaul only"
 msgstr "仅支持有线回程"
 
+msgid "Will still be applied and verified at runtime."
+msgstr "仍会下发并在运行时校验。"
+
 msgid "Unavailable"
 msgstr "不可用"
 
