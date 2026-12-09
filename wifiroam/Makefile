@@ -2,7 +2,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=wifiroam
 PKG_VERSION:=0.1.0
-PKG_RELEASE:=71
+PKG_RELEASE:=72
 PKG_LICENSE:=GPL-2.0-or-later
 
 include $(INCLUDE_DIR)/package.mk
@@ -25,6 +25,7 @@ endef
 define Package/wifiroam/conffiles
 /etc/config/wifiroam
 /etc/wifiroam/aliases.json
+/etc/wifiroam/feature.cfg
 endef
 
 define Build/Compile
@@ -43,6 +44,7 @@ define Package/wifiroam/install
 	$(INSTALL_DIR) $(1)/etc/config
 	$(INSTALL_CONF) ./files/wifiroam.config $(1)/etc/config/wifiroam
 	$(INSTALL_DIR) $(1)/etc/wifiroam
+	$(INSTALL_CONF) ./files/feature.cfg $(1)/etc/wifiroam/feature.cfg
 	$(INSTALL_DIR) $(1)/lib/upgrade/keep.d
 	$(INSTALL_DATA) ./files/wifiroam.keep $(1)/lib/upgrade/keep.d/wifiroam
 endef

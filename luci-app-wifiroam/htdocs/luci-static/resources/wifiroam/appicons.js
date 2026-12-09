@@ -33,30 +33,83 @@ var APP_ICONS = {
 };
 var CAT_ORDER = [
     'video',
+    'chat',
+    'game',
+    'shopping',
+    'music',
+    'life',
+    'finance',
+    'tools',
+    'employee',
+    'download',
+    'website',
     'live',
     'social',
     'shop',
-    'music',
     'news',
     'office',
-    'game',
     'web',
     'iot',
 ];
 var CAT_NAME = {
     video: _('Video'),
+    chat: _('Chat'),
+    game: _('Games'),
+    shopping: _('Shopping'),
+    music: _('Music'),
+    life: _('Life'),
+    finance: _('Finance'),
+    tools: _('Tools'),
+    employee: _('Jobs'),
+    download: _('Download'),
+    website: _('Website'),
     live: _('Live'),
     social: _('Social'),
     shop: _('Shopping'),
-    music: _('Music'),
     news: _('News'),
     office: _('Office'),
-    game: _('Games'),
     web: _('Web'),
     iot: _('Smart Home'),
 };
-function appIcon(id) {
+// cfg 使用数字应用 id，图标按应用名匹配
+var APP_NAME_ICONS = {
+    '微信': 'wechat',
+    'QQ': 'qq',
+    '抖音': 'douyin',
+    'TikTok': 'douyin',
+    '快手': 'kuaishou',
+    '哔哩哔哩': 'bilibili',
+    '小红书': 'xiaohongshu',
+    '微博': 'weibo',
+    '淘宝': 'taobao',
+    '爱奇艺': 'iqiyi',
+    '网易云音乐': 'netease_music',
+    '优酷': 'youku',
+    '芒果': 'mgtv',
+    '知乎': 'zhihu',
+    '今日头条': 'toutiao',
+    '西瓜视频': 'xigua',
+    '京东': 'jd',
+    '拼多多': 'pinduoduo',
+    '美团': 'meituan',
+    '饿了么': 'eleme',
+    '钉钉': 'dingtalk',
+    '百度': 'baidu',
+    '喜马拉雅': 'ximalaya',
+    '虎牙': 'huya',
+    '斗鱼': 'douyu',
+    '原神': 'mihoyo',
+    '酷狗': 'kugou',
+};
+function appIcon(id, name) {
     var file = APP_ICONS[id];
+    if (!file && name) {
+        for (var n in APP_NAME_ICONS)
+            if (name.indexOf(n) >= 0) {
+                file = APP_NAME_ICONS[n];
+                break;
+            }
+    }
     if (!file) return null;
     return E('img', {
         class: 'wr-app-ico',
@@ -76,7 +129,7 @@ function appCell(id, name, live) {
             style: 'display:flex;align-items:center;gap:0.45em;white-space:nowrap',
         },
         [
-            appIcon(id),
+            appIcon(id, name),
             live
                 ? E('span', { class: 'wr-app-live', title: _('In use'), style: 'flex:0 0 7px' })
                 : null,

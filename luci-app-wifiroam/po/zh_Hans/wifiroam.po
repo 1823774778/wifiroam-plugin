@@ -1400,3 +1400,54 @@ msgstr "精准模式"
 
 msgid "Configure in Advanced Settings"
 msgstr "在高级设置中配置"
+
+msgid "App database (feature.cfg)"
+msgstr "应用识别库（feature.cfg）"
+
+msgid "Import cfg"
+msgstr "导入 cfg"
+
+msgid "Importing..."
+msgstr "正在导入…"
+
+msgid "Select a cfg file first"
+msgstr "请先选择 cfg 文件"
+
+msgid "cfg file is too large"
+msgstr "cfg 文件过大"
+
+msgid "App database imported"
+msgstr "应用识别库已导入"
+
+msgid "App tracking limit"
+msgstr "统计应用上限"
+
+msgid "Common apps are tracked first; 16-512."
+msgstr "常用应用优先跟踪；范围 16-512。"
+
+msgid "cfg: %d apps, %d tracked"
+msgstr "cfg：%d 个应用，跟踪 %d 个"
+
+msgid "Tracking %d of %d apps"
+msgstr "逐应用统计跟踪 %d / %d 个应用"
+
+msgid "Chat"
+msgstr "聊天"
+
+msgid "Life"
+msgstr "生活"
+
+msgid "Finance"
+msgstr "金融"
+
+msgid "Tools"
+msgstr "工具"
+
+msgid "Jobs"
+msgstr "招聘"
+
+msgid "Download"
+msgstr "下载"
+
+msgid "Website"
+msgstr "常用网站"

@@ -45,6 +45,7 @@
           "unpair",
           "set_appctl",
           "set_app_policy",
+          "set_app_cfg",
           "set_ban",
           "ban_set",
           "ban_del",

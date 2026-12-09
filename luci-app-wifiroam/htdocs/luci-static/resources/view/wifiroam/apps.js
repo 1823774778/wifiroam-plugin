@@ -34,6 +34,8 @@ return view.extend({
     history: null,
     ban: null,
     nameMap: {},
+    appMap: {},
+    catMap: {},
     period: 'today',
     metric: 'time',
     search: '',
@@ -274,7 +276,7 @@ return view.extend({
         ctl.actions.appendChild(btn);
         return ctl.el;
     },
-    deviceApps: function (mac) {
+    deviceApps: function (mac, all) {
         var stats = (this.ac && this.ac.stats && this.ac.stats[mac]) || {};
         var blocks =
             (this.ac && this.ac.devices && this.ac.devices[mac] && this.ac.devices[mac].block) || [];
@@ -284,7 +286,7 @@ return view.extend({
             var dur = this.appDur(st);
             var bytes = this.appBytes(st);
             var blocked = blocks.indexOf(a.id) >= 0;
-            if (dur <= 0 && bytes <= 0 && !blocked) return;
+            if (!all && dur <= 0 && bytes <= 0 && !blocked) return;
             out.push({
                 id: a.id,
                 name: a.name,
@@ -338,12 +340,23 @@ return view.extend({
         }, this);
         return out;
     },
-    appMeta: function (id) {
-        var out = null;
-        (this.ac && this.ac.apps || []).forEach(function (a) {
-            if (a.id === id) out = a;
+    buildAppMaps: function () {
+        var apps = {};
+        var cats = {};
+        ((this.ac && this.ac.apps) || []).forEach(function (a) {
+            apps[a.id] = a;
         });
-        return out;
+        ((this.ac && this.ac.cats) || []).forEach(function (c) {
+            cats[c.key] = c.name;
+        });
+        this.appMap = apps;
+        this.catMap = cats;
+    },
+    appMeta: function (id) {
+        return (this.appMap && this.appMap[id]) || null;
+    },
+    catName: function (cat) {
+        return (this.catMap && this.catMap[cat]) || ai.CAT_NAME[cat] || cat || '-';
     },
     topApps: function () {
         var agg = {};
@@ -551,6 +564,7 @@ return view.extend({
                 this.history = res[1] || null;
                 this.ban = res[2] || null;
                 this.buildNames(this.history);
+                this.buildAppMaps();
                 if (this.saving > 0 || this.hasFocus()) return;
                 this.renderBody();
             }, this),
@@ -729,7 +743,7 @@ return view.extend({
         }
         return E('div', { class: 'wr-apps-app-row' + (a.blocked ? ' wr-apps-blocked' : '') }, [
             ai.appCell(a.id, a.name, live),
-            E('span', { class: 'wr-apps-tag' }, ai.CAT_NAME[meta.cat] || meta.cat || '-'),
+            E('span', { class: 'wr-apps-tag' }, this.catName(meta.cat)),
             E('span', { class: 'wr-app-dur' }, wr.fmtDur(a.dur)),
             E('span', { class: 'wr-app-dur' }, wr.fmtBytes(a.bytes)),
             ctl,
@@ -742,7 +756,13 @@ return view.extend({
         var open = !!this.expanded[mac];
         var now = Math.floor(Date.now() / 1000);
         var live = t.last && now - t.last < 90;
-        var filtered = apps.filter(function (a) {
+        // 取消「仅看已用」、按分类筛选或搜索时，展示 cfg 中的全部应用，
+        // 未进入常用跟踪列表的应用也能在这里直接封禁。
+        var pool =
+            !this.onlyUsed || this.search || this.category
+                ? this.deviceApps(mac, true)
+                : apps;
+        var filtered = pool.filter(function (a) {
             if (self.onlyBlocked && !a.blocked) return false;
             if (self.onlyUsed && a.dur <= 0 && a.bytes <= 0 && !a.blocked) return false;
             if (self.category && a.cat !== self.category) return false;
@@ -889,6 +909,12 @@ return view.extend({
             },
         });
         this._searchEl = search;
+        var cats =
+            this.ac && this.ac.cats && this.ac.cats.length
+                ? this.ac.cats
+                : ai.CAT_ORDER.map(function (c) {
+                      return { key: c, name: ai.CAT_NAME[c] || c };
+                  });
         var cat = E(
             'select',
             {
@@ -899,8 +925,8 @@ return view.extend({
                 },
             },
             [E('option', { value: '' }, _('All categories'))].concat(
-                ai.CAT_ORDER.map(function (c) {
-                    return E('option', { value: c }, ai.CAT_NAME[c] || c);
+                cats.map(function (c) {
+                    return E('option', { value: c.key }, c.name || c.key);
                 }),
             ),
         );
@@ -999,6 +1025,14 @@ return view.extend({
                 E(
                     'span',
                     { class: 'wr-hint' },
+                    _('Tracking %d of %d apps').format(
+                        (ac.cfg && ac.cfg.tracked) || 0,
+                        (ac.cfg && ac.cfg.apps) || 0,
+                    ),
+                ),
+                E(
+                    'span',
+                    { class: 'wr-hint' },
                     _('Changes apply immediately; DNS may restart briefly.'),
                 ),
             ]),
@@ -1068,6 +1102,7 @@ return view.extend({
         this.history = data[1] || null;
         this.ban = data[2] || null;
         this.buildNames(this.history);
+        this.buildAppMaps();
         poll.add(L.bind(this.refresh, this), 15);
         this.bodyEl = E('div', { id: 'wr-apps-body' });
         var root = E('div', { class: 'wr-page wr-apps-page', id: 'wr-apps' }, [

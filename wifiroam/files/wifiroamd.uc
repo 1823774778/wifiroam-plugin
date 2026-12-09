@@ -89,108 +89,233 @@ const ROAM_KEYS = [
 // dnsmasq 解析这些域名后把 IP 写入对应 nft set，nft 规则再按
 // (终端 MAC, 目标 IP 集合) 匹配，实现免 DPI 的应用级管控。
 // cat 用于前端分类展示（对齐 TP-Link 的应用分类）
-const APP_DEFS = [
-	{ id: "wechat", name: "微信", cat: "social", domains: [
-		"weixin.qq.com", "wx.qq.com", "wechat.com" ] },
-	// QQ 暂无既能覆盖核心聊天、又不与其他腾讯产品混用的域名，保留空条目兼容旧策略
-	{ id: "qq", name: "QQ", cat: "social", domains: [] },
-	{ id: "douyin", name: "抖音", cat: "video", domains: [
-		"douyin.com", "douyinvod.com", "idouyinvod.com", "douyincdn.com",
-		"douyinpic.com", "douyinstatic.com", "amemv.com", "iesdouyin.com" ],
-	  probes: [ "www.douyin.com", "v3-web.douyinvod.com",
-	            "v26-web.douyinvod.com", "p3-pc-sign.douyinpic.com" ] },
-	{ id: "tiktok", name: "TikTok", cat: "video", domains: [
-		"tiktok.com", "tiktokv.com", "tiktokcdn.com", "tiktok-row.net" ] },
-	{ id: "kuaishou", name: "快手", cat: "video", domains: [
-		"kuaishou.com", "gifshow.com" ] },
-	{ id: "kwai", name: "Kwai", cat: "video", domains: [
-		"kwai.com" ] },
-	{ id: "bilibili", name: "哔哩哔哩", cat: "video", domains: [
-		"bilibili.com", "hdslb.com", "bilivideo.com", "biliapi.net" ] },
-	{ id: "xiaohongshu", name: "小红书", cat: "social", domains: [
-		"xiaohongshu.com", "xhscdn.com" ] },
-	{ id: "weibo", name: "微博", cat: "social", domains: [
-		"weibo.com", "weibo.cn" ] },
-	{ id: "taobao", name: "淘宝/天猫", cat: "shop", domains: [
-		"taobao.com", "tmall.com" ] },
-	{ id: "iqiyi", name: "爱奇艺", cat: "video", domains: [
-		"iqiyi.com", "iqiyipic.com", "qiyi.com" ] },
-	{ id: "netease_music", name: "网易云音乐", cat: "music", domains: [
-		"music.163.com", "music.126.net" ] },
-	{ id: "youku", name: "优酷", cat: "video", domains: [
-		"youku.com" ] },
-	{ id: "mgtv", name: "芒果TV", cat: "video", domains: [
-		"mgtv.com", "hitv.com" ] },
-	{ id: "zhihu", name: "知乎", cat: "news", domains: [
-		"zhihu.com" ] },
-	{ id: "toutiao", name: "今日头条", cat: "news", domains: [
-		"toutiao.com", "toutiaoapi.com" ] },
-	{ id: "xigua", name: "西瓜视频", cat: "video", domains: [
-		"ixigua.com" ] },
-	{ id: "jd", name: "京东", cat: "shop", domains: [
-		"jd.com" ] },
-	{ id: "pinduoduo", name: "拼多多", cat: "shop", domains: [
-		"pinduoduo.com", "yangkeduo.com" ] },
-	{ id: "meituan", name: "美团/大众点评", cat: "shop", domains: [
-		"meituan.com", "dianping.com" ] },
-	{ id: "eleme", name: "饿了么", cat: "shop", domains: [
-		"ele.me" ] },
-	{ id: "dingtalk", name: "钉钉", cat: "office", domains: [
-		"dingtalk.com" ] },
-	{ id: "feishu", name: "飞书", cat: "office", domains: [
-		"feishu.cn", "feishu.net" ] },
-	{ id: "wps", name: "WPS", cat: "office", domains: [
-		"wps.cn", "wps.com" ] },
-	{ id: "baidu", name: "百度", cat: "web", domains: [
-		"baidu.com" ] },
-	{ id: "ximalaya", name: "喜马拉雅", cat: "music", domains: [
-		"ximalaya.com" ] },
-	{ id: "huya", name: "虎牙直播", cat: "live", domains: [
-		"huya.com" ] },
-	{ id: "douyu", name: "斗鱼直播", cat: "live", domains: [
-		"douyu.com", "douyu.tv" ] },
-	// 只保留国服原神高置信度服务域名，避免共享 CDN 地址造成误计
-	{ id: "mihoyo", name: "原神/米哈游", cat: "game", domains: [
-		"dispatchcnglobal.yuanshen.com", "hk4e-sdk.mihoyo.com",
-		"hk4e-api.mihoyo.com" ] },
-	{ id: "kugou", name: "酷狗音乐", cat: "music", domains: [
-		"kugou.com", "kugou.net" ] },
-	{ id: "ctrip", name: "携程", cat: "web", domains: [
-		"ctrip.com", "ctrip.cn" ] },
-	{ id: "rail12306", name: "铁路12306", cat: "web", domains: [
-		"12306.cn" ] },
-	{ id: "zuoyebang", name: "作业帮", cat: "office", domains: [
-		"zuoyebang.com", "zuoyebang.cc", "zybang.com" ] },
-	{ id: "steam", name: "Steam", cat: "game", domains: [
-		"steampowered.com", "steamcommunity.com", "steamcontent.com" ] },
-	{ id: "netflix", name: "Netflix", cat: "video", domains: [
-		"netflix.com" ] },
-	{ id: "spotify", name: "Spotify", cat: "music", domains: [
-		"spotify.com" ] },
-	{ id: "bosszhipin", name: "BOSS直聘", cat: "office", domains: [
-		"zhipin.com" ] },
-	// IoT：仅保留可独立归属到对应云服务的域名，共享 CDN/公共云入口不收录
-	{ id: "mijia", name: "米家", cat: "iot", domains: [
-		"api.io.mi.com", "ot.io.mi.com" ] },
-	{ id: "aqara", name: "Aqara", cat: "iot", domains: [
-		"aiot-coap.aqara.cn", "aiot-coap-usa.aqara.com", "usa.aqara.com" ] },
-	{ id: "arlo", name: "Arlo", cat: "iot", domains: [
-		"deviceapi.messaging.arlo.com" ] },
-	{ id: "philips_hue", name: "Philips Hue", cat: "iot", domains: [
-		"diagnostics.meethue.com" ] },
-	{ id: "eufy", name: "eufy", cat: "iot", domains: [
-		"security-app.eufylife.com" ] },
-	{ id: "dlink", name: "D-Link", cat: "iot", domains: [
-		"api.fota.dlink.com", "auto.mydlink.com" ] },
-	{ id: "xiaoyi", name: "小蚁", cat: "iot", domains: [
-		"api.us.xiaoyi.com", "log.xiaoyi.com" ] },
-	{ id: "netatmo", name: "Netatmo", cat: "iot", domains: [
-		"netatmo.net" ] },
-	{ id: "withings", name: "Withings", cat: "iot", domains: [
-		"ws.withings.net" ] },
-	{ id: "roku", name: "Roku", cat: "iot", domains: [
-		"ravm.tv", "rokutime.com" ] },
+// 应用识别库：从 feature.cfg（openappfilter 格式）读取，不在源码里硬编码。
+// cfg 由高级设置导入，写入 /etc/wifiroam/feature.cfg。
+let APP_DEFS = [];
+let APP_CATS = [];
+let APP_TRACKED = [];
+const APP_CFG_PATH = ALIAS_DIR + "/feature.cfg";
+const APP_CFG_FALLBACK = "/usr/share/wifiroam/feature.cfg";
+const APP_TRACK_LIMIT_DEFAULT = 128;
+const APP_TRACK_LIMIT_MIN = 16;
+const APP_TRACK_LIMIT_MAX = 512;
+// 常用应用优先进入逐应用统计，其余应用仍可在页面上查看/封禁。
+const APP_PRIORITY_NAMES = [
+	"微信", "QQ", "抖音", "TikTok", "快手", "Kwai", "哔哩哔哩", "小红书",
+	"微博", "淘宝", "天猫", "爱奇艺", "网易云音乐", "优酷", "芒果", "知乎",
+	"今日头条", "西瓜视频", "京东", "拼多多", "美团", "饿了么", "钉钉",
+	"飞书", "WPS", "百度", "喜马拉雅", "虎牙", "斗鱼", "原神", "米哈游",
+	"酷狗", "携程", "12306", "作业帮", "Steam", "Netflix", "Spotify",
+	"BOSS直聘", "米家", "Aqara", "Arlo", "Philips Hue", "eufy", "D-Link",
+	"小蚁", "Netatmo", "Withings", "Roku",
 ];
+const APP_CAT_PRIORITY = [
+	"video", "chat", "game", "shopping", "music", "life", "finance",
+	"tools", "employee", "download", "website",
+];
+// 旧版本硬编码 id -> 应用名，用于把历史封禁规则迁移到 cfg 的数字 id。
+const APP_OLD_NAMES = {
+	wechat: "微信", qq: "QQ", douyin: "抖音", tiktok: "TikTok",
+	kuaishou: "快手", kwai: "Kwai", bilibili: "哔哩哔哩",
+	xiaohongshu: "小红书", weibo: "微博", taobao: "淘宝", iqiyi: "爱奇艺",
+	netease_music: "网易云音乐", youku: "优酷", mgtv: "芒果",
+	zhihu: "知乎", toutiao: "今日头条", xigua: "西瓜视频", jd: "京东",
+	pinduoduo: "拼多多", meituan: "美团", eleme: "饿了么",
+	dingtalk: "钉钉", feishu: "飞书", wps: "WPS", baidu: "百度",
+	ximalaya: "喜马拉雅", huya: "虎牙", douyu: "斗鱼", mihoyo: "原神",
+	kugou: "酷狗", ctrip: "携程", rail12306: "12306",
+	zuoyebang: "作业帮", steam: "Steam", netflix: "Netflix",
+	spotify: "Spotify", bosszhipin: "BOSS直聘", mijia: "米家",
+	aqara: "Aqara", arlo: "Arlo", philips_hue: "Philips Hue",
+	eufy: "eufy", dlink: "D-Link", xiaoyi: "小蚁", netatmo: "Netatmo",
+	withings: "Withings", roku: "Roku",
+};
+let APP_CFG_META = {
+	source: "", version: "", apps: 0, domains: 0, cats: 0, ts: 0, error: "",
+};
+// cfg 里有些 host 是简写（weixin.qq / douyin / mgtv），补全 .com 后
+// 才能被 dnsmasq 的 domain= 匹配到。
+const APP_KNOWN_TLDS = {
+	com: true, cn: true, net: true, org: true, io: true, tv: true, cc: true,
+	me: true, co: true, info: true, biz: true, xyz: true, top: true,
+	vip: true, club: true, site: true, online: true, app: true, dev: true,
+	cloud: true, shop: true, store: true, fun: true, live: true, pro: true,
+	link: true, tech: true, work: true, world: true, asia: true, mobi: true,
+	name: true, wang: true, xin: true, ltd: true, group: true, email: true,
+	mom: true, ink: true, art: true, design: true, games: true,
+	network: true, zone: true, space: true, website: true, host: true,
+	press: true, chat: true, video: true, music: true, news: true,
+	edu: true, gov: true, mil: true, int: true, arpa: true,
+};
+
+function app_cfg_add_domain(out, raw) {
+	let h = lc(trim(raw ?? ""));
+	if (h == "") return;
+	let p = index(h, "://");
+	if (p >= 0) h = substr(h, p + 3);
+	p = index(h, "/");
+	if (p >= 0) h = substr(h, 0, p);
+	p = index(h, "?");
+	if (p >= 0) h = substr(h, 0, p);
+	if (index(h, "^") >= 0 || index(h, " ") >= 0) return;
+	let pm = match(h, /^([a-z0-9.*_-]+):[0-9]+$/);
+	if (pm) h = pm[1];
+	h = trim(h);
+	if (h == "" || match(h, /^[0-9.]+$/) != null) return;
+	if (substr(h, 0, 1) == ".") h = substr(h, 1);
+	if (substr(h, 0, 2) == "*.") h = substr(h, 2);
+	else if (index(h, "*") >= 0) {
+		let parts = split(h, "*.");
+		h = parts[length(parts) - 1];
+	}
+	h = trim(h);
+	if (h == "" || match(h, /^[a-z0-9][a-z0-9.-]*$/) == null) return;
+	if (index(out, h) < 0) push(out, h);
+	// 简写 host 补 .com（weixin.qq -> weixin.qq.com，douyin -> douyin.com）
+	let hparts = split(h, ".");
+	let tld = length(hparts) > 1 ? hparts[length(hparts) - 1] : "";
+	let tld_ok = APP_KNOWN_TLDS[tld] == true ||
+	             (match(tld, /^[a-z]{2}$/) != null && tld != "qq");
+	if (!tld_ok) {
+		let c = h + ".com";
+		if (index(out, c) < 0) push(out, c);
+	}
+}
+
+function app_cfg_parse(text) {
+	let apps = [], cats = [], seen = {}, catseen = {};
+	let cat = "", version = "";
+	for (let line in split(text ?? "", "\n")) {
+		let t = trim(line ?? "");
+		if (t == "") continue;
+		if (substr(t, 0, 1) == "#") {
+			let cm = match(t, /^#class\s+(\S+)\s+[0-9]+\s+(.+)$/);
+			if (cm) {
+				cat = lc(cm[1]);
+				if (!catseen[cat]) {
+					catseen[cat] = true;
+					push(cats, { key: cat, name: trim(cm[2]) });
+				}
+			} else {
+				let vm = match(t, /^#version\s+(\S+)/);
+				if (vm) version = vm[1];
+			}
+			continue;
+		}
+		let m = match(t, /^([0-9]+)\s+(.+?):\[(.*)\]\s*$/);
+		if (m == null) continue;
+		let id = m[1];
+		if (seen[id]) continue;
+		seen[id] = true;
+		let domains = [];
+		for (let rule in split(m[3], ",")) {
+			let f = split(rule, ";");
+			if (length(f) < 4) continue;
+			for (let h in split(f[3] ?? "", " "))
+				app_cfg_add_domain(domains, h);
+		}
+		push(apps, { id, name: trim(m[2]), cat, domains });
+	}
+	return { apps, cats, version };
+}
+
+function app_cfg_track_limit() {
+	let cur = uci.cursor();
+	cur.load("wifiroam");
+	let v = int(cur.get("wifiroam", "appctl", "track_limit") ??
+	            APP_TRACK_LIMIT_DEFAULT);
+	if (v < APP_TRACK_LIMIT_MIN) v = APP_TRACK_LIMIT_MIN;
+	if (v > APP_TRACK_LIMIT_MAX) v = APP_TRACK_LIMIT_MAX;
+	return v;
+}
+
+function app_track_rebuild(limit) {
+	limit = int(limit ?? APP_TRACK_LIMIT_DEFAULT);
+	if (limit < APP_TRACK_LIMIT_MIN) limit = APP_TRACK_LIMIT_MIN;
+	if (limit > APP_TRACK_LIMIT_MAX) limit = APP_TRACK_LIMIT_MAX;
+	let catrank = {};
+	for (let i = 0; i < length(APP_CAT_PRIORITY); i++)
+		catrank[APP_CAT_PRIORITY[i]] = i + 1;
+	let cand = [];
+	for (let a in APP_DEFS) {
+		if (!length(a.domains)) continue;
+		let p = 1000;
+		for (let i = 0; i < length(APP_PRIORITY_NAMES); i++) {
+			let n = APP_PRIORITY_NAMES[i];
+			if (a.name == n) {
+				p = i;
+				break;
+			}
+			// 子应用（微信视频号/QQ音乐等）排在精确匹配之后
+			if (index(a.name, n) >= 0 && p > 100 + i)
+				p = 100 + i;
+		}
+		push(cand, { a, p, c: catrank[a.cat] ?? 99, i: length(cand) });
+	}
+	for (let i = 1; i < length(cand); i++) {
+		let x = cand[i], j = i - 1;
+		while (j >= 0 &&
+		       (cand[j].p > x.p ||
+		        (cand[j].p == x.p && cand[j].c > x.c) ||
+		        (cand[j].p == x.p && cand[j].c == x.c && cand[j].i > x.i))) {
+			cand[j + 1] = cand[j];
+			j--;
+		}
+		cand[j + 1] = x;
+	}
+	APP_TRACKED = [];
+	for (let i = 0; i < length(cand) && i < limit; i++)
+		push(APP_TRACKED, cand[i].a);
+	// 跟踪集合变化后，DNS 预热缓存需要按新应用域名重建
+	state._warm_list = null;
+	state._warm_i = 0;
+}
+
+function app_cfg_apply(parsed, limit) {
+	APP_DEFS = parsed.apps;
+	APP_CATS = parsed.cats;
+	app_track_rebuild(limit);
+	let domains = 0;
+	for (let a in APP_DEFS) domains += length(a.domains);
+	APP_CFG_META = {
+		source: APP_CFG_PATH, version: parsed.version ?? "",
+		apps: length(APP_DEFS), domains, cats: length(APP_CATS),
+		ts: time(), error: "",
+	};
+}
+
+function app_cfg_load() {
+	let path = APP_CFG_PATH;
+	if (!fs.access(path) && fs.access(APP_CFG_FALLBACK)) path = APP_CFG_FALLBACK;
+	let text = "";
+	try { text = fs.readfile(path) ?? ""; } catch (e) {}
+	let parsed = text != "" ? app_cfg_parse(text) : null;
+	if (parsed == null || !length(parsed.apps)) {
+		APP_DEFS = []; APP_CATS = []; APP_TRACKED = [];
+		APP_CFG_META = {
+			source: path, version: "", apps: 0, domains: 0, cats: 0,
+			ts: time(), error: "missing_or_invalid",
+		};
+		log("app cfg load failed: " + path);
+		return false;
+	}
+	app_cfg_apply(parsed, app_cfg_track_limit());
+	APP_CFG_META.source = path;
+	log(sprintf("app cfg loaded: %d apps, %d cats, %d tracked (%s)",
+		length(APP_DEFS), length(APP_CATS), length(APP_TRACKED), path));
+	return true;
+}
+
+function appctl_migrate_id(id) {
+	if (appctl_app(id) != null) return id;
+	let name = APP_OLD_NAMES[id];
+	if (name == null) return id;
+	for (let a in APP_DEFS)
+		if (index(a.name, name) >= 0 || index(name, a.name) >= 0)
+			return a.id;
+	return id;
+}
+
 
 // 活跃判定阈值：一个采样窗口内只有零星心跳包（推送、SDK 保活）不算「在使用」。
 // 之前只要包数有增长就累计整个窗口，导致「装了没开」的 App 也显示大量时长。
@@ -657,6 +782,28 @@ function appctl_app(id) {
 	return null;
 }
 
+// cfg 的应用 id 是数字，nft 集合名不能以数字开头，统一加 app_ 前缀。
+function appctl_setname(id, fam) {
+	return "app_" + id + "_" + fam;
+}
+
+// 逐应用统计只跟踪常用应用；被用户封禁的应用即使不在跟踪列表里，
+// 也要临时加入集合/规则，保证封禁仍然生效。
+function appctl_active_apps() {
+	let active = {};
+	for (let a in APP_TRACKED) active[a.id] = a;
+	for (let mn, d in state.appctl.devices) {
+		for (let bid in (d.block ?? [])) {
+			if (active[bid] != null) continue;
+			let a = appctl_app(bid);
+			if (a != null) active[bid] = a;
+		}
+	}
+	let out = [];
+	for (let id in keys(active)) push(out, active[id]);
+	return out;
+}
+
 function appctl_read_devices() {
 	let cur = uci.cursor();
 	cur.load("wifiroam");
@@ -667,7 +814,13 @@ function appctl_read_devices() {
 		let b = s.block, blocks = [];
 		if (type(b) == "array") blocks = b;
 		else if (type(b) == "string" && b != "") blocks = [ b ];
-		devs[mn] = { name: s.name ?? "", block: blocks };
+		// 旧版的字符串 id（wechat 等）迁移到 cfg 的数字 id
+		let mapped = [];
+		for (let bid in blocks) {
+			let nid = appctl_migrate_id(bid);
+			if (index(mapped, nid) < 0) push(mapped, nid);
+		}
+		devs[mn] = { name: s.name ?? "", block: mapped };
 	});
 	state.appctl.devices = devs;
 	return devs;
@@ -711,6 +864,20 @@ function appctl_dnsmasq_sync(on) {
 		return [];
 	};
 
+	// 只保留当前跟踪/被封禁应用的 dnsmasq ipset 段，避免 cfg 全量应用
+	// 在每个设备上都生成段和规则。
+	let active = appctl_active_apps();
+	let active_sid = {};
+	for (let a in active) active_sid["wifiroam_" + a.id] = true;
+	for (let sid, sec in cur.get_all("dhcp") ?? {}) {
+		if (sec[".type"] != "ipset" || substr(sid, 0, 9) != "wifiroam_")
+			continue;
+		if (active_sid[sid] == null) {
+			cur.delete("dhcp", sid);
+			changed = true;
+		}
+	}
+
 	// 清掉早期版本写入 @dnsmasq[0].nftset 的残留（该选项在此固件无效）
 	let legacy = as_list(cur.get("dhcp", "@dnsmasq[0]", "nftset"));
 	let keep = [];
@@ -723,7 +890,7 @@ function appctl_dnsmasq_sync(on) {
 		changed = true;
 	}
 
-	for (let a in APP_DEFS) {
+	for (let a in active) {
 		let sid = "wifiroam_" + a.id;
 
 		// 过渡清理：曾把 v6 单独建段，但 dnsmasq 的 domain_find_sets() 对同一域名
@@ -752,7 +919,7 @@ function appctl_dnsmasq_sync(on) {
 		let want = {
 			table: APPCTL_TABLE,
 			table_family: "inet",
-			name: [ a.id + "_v4", a.id + "_v6" ],
+			name: [ appctl_setname(a.id, "v4"), appctl_setname(a.id, "v6") ],
 			domain: a.domains,
 		};
 
@@ -799,10 +966,10 @@ function appctl_timeout() {
 function appctl_nft_schema() {
 	if (fs.readfile(APPCTL_SCHEMA_PATH) == appctl_timeout()) return false;
 	cmd_output(sprintf("nft flush chain inet %s forward 2>/dev/null", APPCTL_TABLE));
-	for (let a in APP_DEFS)
+	for (let a in appctl_active_apps())
 		for (let fam in [ "v4", "v6" ])
-			cmd_output(sprintf("nft delete set inet %s %s_%s 2>/dev/null",
-			                   APPCTL_TABLE, a.id, fam));
+			cmd_output(sprintf("nft delete set inet %s %s 2>/dev/null",
+			                   APPCTL_TABLE, appctl_setname(a.id, fam)));
 	fs.mkdir(ALIAS_DIR);
 	fs.writefile(APPCTL_SCHEMA_PATH, appctl_timeout());
 	// 集合被重建，dnsmasq 缓存的句柄可能失效，需要重启后重新绑定
@@ -815,15 +982,15 @@ function appctl_nft_schema() {
 // 精准模式 30m / 宽松模式 12h（appctl_timeout）。
 function appctl_nft_base() {
 	cmd_output(sprintf("nft add table inet %s 2>/dev/null", APPCTL_TABLE));
-	for (let a in APP_DEFS) {
+	for (let a in appctl_active_apps()) {
 		cmd_output(sprintf(
-			"nft add set inet %s %s_v4 '{ type ipv4_addr; flags interval; timeout %s; }' 2>/dev/null",
-			APPCTL_TABLE, a.id, appctl_timeout()));
+			"nft add set inet %s %s '{ type ipv4_addr; flags interval; timeout %s; }' 2>/dev/null",
+			APPCTL_TABLE, appctl_setname(a.id, "v4"), appctl_timeout()));
 		// IPv6 必须单独建集合：iptables 时代的 ip daddr 规则完全匹配不到 v6 流量，
 		// 实测手机 8 秒内 211 个 v6 包 vs 6 个 v4 包，缺 v6 等于完全不生效
 		cmd_output(sprintf(
-			"nft add set inet %s %s_v6 '{ type ipv6_addr; flags interval; timeout %s; }' 2>/dev/null",
-			APPCTL_TABLE, a.id, appctl_timeout()));
+			"nft add set inet %s %s '{ type ipv6_addr; flags interval; timeout %s; }' 2>/dev/null",
+			APPCTL_TABLE, appctl_setname(a.id, "v6"), appctl_timeout()));
 	}
 	cmd_output(sprintf(
 		"nft add chain inet %s forward '{ type filter hook forward priority -10; policy accept; }' 2>/dev/null",
@@ -845,18 +1012,19 @@ function appctl_apply_rules() {
 	let set = appctl_track_macs();
 	let script = sprintf("flush chain inet %s forward\nflush chain inet %s fwpost\n",
 	                     APPCTL_TABLE, APPCTL_TABLE);
+	let active = appctl_active_apps();
 	for (let mn in set) {
 		let d = devs[mn] ?? devs[device_key(mn)];
 		let has_block = d != null && length(d.block) > 0;
 		// 统计规则必须排在 DPI 之前：队列放行的包会终止本链，
 		// 后面的规则不再执行，否则被管控终端的应用时长会几乎归零。
-		for (let a in APP_DEFS) {
+		for (let a in active) {
 			let blocked = d != null && index(d.block, a.id) >= 0;
 			for (let fam in [ "v4", "v6" ]) {
 				script += sprintf(
-					"add rule inet %s forward ether saddr %s %s daddr @%s_%s counter%s comment \"wr:%s:%s:%s\"\n",
+					"add rule inet %s forward ether saddr %s %s daddr @%s counter%s comment \"wr:%s:%s:%s\"\n",
 					APPCTL_TABLE, maccolon(mn), (fam == "v4") ? "ip" : "ip6",
-					a.id, fam, blocked ? " drop" : "",
+					appctl_setname(a.id, fam), blocked ? " drop" : "",
 					mn, a.id, blocked ? "block" : "allow");
 			}
 		}
@@ -1278,11 +1446,11 @@ function appstats_save() {
 // 的 nftset 对任何来源的应答都会写集合，等于替客户端补一次 DNS。
 function appctl_warm_list() {
 	let out = [];
-	// 具体主机（probes）先解析：它们才是真正承载视频的 CDN 入口
-	for (let a in APP_DEFS)
+	// 只预热被跟踪的常用应用，避免 cfg 全量域名的 DNS 压力
+	for (let a in APP_TRACKED)
 		for (let d in (a.probes ?? []))
 			push(out, d);
-	for (let a in APP_DEFS) {
+	for (let a in APP_TRACKED) {
 		for (let d in a.domains) {
 			push(out, d);
 			push(out, "www." + d);
@@ -5931,9 +6099,22 @@ let api_obj = {
 				enhanced: state.appctl.enhanced == true,
 				strict: state.appctl.strict == true,
 				day: state.appctl.day,
-				apps, devices, stats: appctl_public_stats(),
+				apps, cats: APP_CATS, devices, stats: appctl_public_stats(),
 				online: appctl_public_days(state.appctl.online, true),
 				ndata: appctl_public_days(state.appctl.ndata, false),
+				track_limit: app_cfg_track_limit(),
+				tracked: length(APP_TRACKED),
+				cfg: {
+					source: APP_CFG_META.source ?? "",
+					version: APP_CFG_META.version ?? "",
+					apps: length(APP_DEFS),
+					domains: APP_CFG_META.domains ?? 0,
+					cats: length(APP_CATS),
+					tracked: length(APP_TRACKED),
+					track_limit: app_cfg_track_limit(),
+					error: APP_CFG_META.error ?? "",
+					ts: APP_CFG_META.ts ?? 0,
+				},
 			};
 		},
 	},
@@ -6084,7 +6265,8 @@ let api_obj = {
 	set_appctl: {
 		// 调用方必须显式传 enhanced（ubus 参数是白名单校验，未声明的参数会被拒；
 		// 默认值取 false，类型可推断，publish 正常）。strict 留空表示沿用当前值。
-		args: { ubus_rpc_session: "", enabled: false, enhanced: false, strict: "" },
+		args: { ubus_rpc_session: "", enabled: false, enhanced: false,
+		        strict: "", track_limit: "" },
 		call: function(req) {
 			if (state.cfg.role != "cap")
 				return { ok: false, error: "not_cap" };
@@ -6099,6 +6281,14 @@ let api_obj = {
 			let strict = state.appctl.strict == true;
 			if (req.args.strict == "1") strict = true;
 			else if (req.args.strict == "0") strict = false;
+			let tl = int(req.args.track_limit ?? 0);
+			if (tl > 0) {
+				if (tl < APP_TRACK_LIMIT_MIN) tl = APP_TRACK_LIMIT_MIN;
+				if (tl > APP_TRACK_LIMIT_MAX) tl = APP_TRACK_LIMIT_MAX;
+				cur.set("wifiroam", "appctl", "track_limit", "" + tl);
+			} else {
+				tl = app_cfg_track_limit();
+			}
 			cur.set("wifiroam", "appctl", "enabled", on ? "1" : "0");
 			cur.set("wifiroam", "appctl", "enhanced", enh ? "1" : "0");
 			cur.set("wifiroam", "appctl", "strict", strict ? "1" : "0");
@@ -6106,6 +6296,8 @@ let api_obj = {
 			state.appctl.enabled = on;
 			state.appctl.enhanced = enh;
 			state.appctl.strict = strict;
+			app_track_rebuild(tl);
+			state.appctl.devices = appctl_read_devices();
 
 			let dirty = appctl_dnsmasq_sync(on);
 			if (on) {
@@ -6123,7 +6315,8 @@ let api_obj = {
 			// dnsmasq 需要重读 nftset 配置才生效，约 1s DNS 瞬断
 			if (dirty)
 				cmd_output("/etc/init.d/dnsmasq restart >/dev/null 2>&1");
-			return { ok: true, enabled: on, enhanced: enh, strict };
+			return { ok: true, enabled: on, enhanced: enh, strict,
+			         track_limit: tl, tracked: length(APP_TRACKED) };
 		},
 	},
 	set_app_policy: {
@@ -6155,9 +6348,61 @@ let api_obj = {
 				name = find_client(mn)?.node?.name ?? "";
 			appctl_write_device(mn, blocks, name);
 			appctl_read_devices();
+			// 被封禁的应用可能不在常用跟踪列表里，需要临时补 dnsmasq 段
+			let dirty = appctl_dnsmasq_sync(state.appctl.enabled);
 			appctl_apply_rules();
 			appctl_dpi_daemon("reload");
+			if (dirty)
+				cmd_output("/etc/init.d/dnsmasq restart >/dev/null 2>&1");
 			return { ok: true, mac: mn, app: a.app, action: a.action, block: blocks };
+		},
+	},
+	set_app_cfg: {
+		args: { ubus_rpc_session: "", content: "", track_limit: "" },
+		call: function(req) {
+			if (state.cfg.role != "cap")
+				return { ok: false, error: "not_cap" };
+			let content = req.args.content ?? "";
+			if (length(content) < 32)
+				return { ok: false, error: "empty" };
+			if (length(content) > 4 * 1024 * 1024)
+				return { ok: false, error: "too_large" };
+			let parsed = app_cfg_parse(content);
+			if (parsed == null || !length(parsed.apps))
+				return { ok: false, error: "invalid" };
+
+			let tl = int(req.args.track_limit ?? 0);
+			if (tl > 0) {
+				if (tl < APP_TRACK_LIMIT_MIN) tl = APP_TRACK_LIMIT_MIN;
+				if (tl > APP_TRACK_LIMIT_MAX) tl = APP_TRACK_LIMIT_MAX;
+			} else {
+				tl = app_cfg_track_limit();
+			}
+
+			fs.mkdir(ALIAS_DIR);
+			fs.writefile(APP_CFG_PATH, content);
+			if (!fs.access(APP_CFG_PATH))
+				return { ok: false, error: "write_failed" };
+
+			let cur = uci.cursor();
+			cur.load("wifiroam");
+			if (cur.get("wifiroam", "appctl") == null)
+				cur.set("wifiroam", "appctl", "appctl");
+			cur.set("wifiroam", "appctl", "track_limit", "" + tl);
+			cur.commit("wifiroam");
+
+			app_cfg_apply(parsed, tl);
+			APP_CFG_META.source = APP_CFG_PATH;
+			state.appctl.devices = appctl_read_devices();
+			if (state.appctl.enabled) {
+				appctl_apply_rules();
+				appctl_dpi_daemon("reload");
+			}
+			if (appctl_dnsmasq_sync(state.appctl.enabled))
+				cmd_output("/etc/init.d/dnsmasq restart >/dev/null 2>&1");
+			return { ok: true, apps: length(APP_DEFS), cats: length(APP_CATS),
+			         tracked: length(APP_TRACKED), track_limit: tl,
+			         version: parsed.version ?? "" };
 		},
 	},
 };
@@ -6920,6 +7165,8 @@ function main() {
 	if (state.cfg.role == "sap")
 		uloop.timer(5000, sap_relay_ensure);
 	pair_firewall_sync();
+	// 应用识别库来自 feature.cfg，必须在 appctl_load 前加载
+	app_cfg_load();
 	// 建规则要用到本机接口/网桥信息，必须放在 detect_self 之后
 	appctl_load();
 	ban_load();

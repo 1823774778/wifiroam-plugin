@@ -626,11 +626,85 @@ return view.extend({
     renderAppctlPanel: function (isCap) {
         var self = this;
         var ac = this.appctl || {};
-        var usable = isCap && ac.ok && ac.enabled === true;
+        var cfg = ac.cfg || {};
+        var canSave = isCap && ac.ok;
+        var usable = canSave && ac.enabled === true;
         var cb = E('input', { type: 'checkbox', class: 'wr-switch-input' });
         cb.checked = ac.enhanced === true;
         var stCb = E('input', { type: 'checkbox', class: 'wr-switch-input' });
         stCb.checked = ac.strict === true;
+        var tl = E('input', {
+            type: 'number',
+            class: 'cbi-input-text',
+            min: '16',
+            max: '512',
+            style: 'width:7em',
+        });
+        tl.value = cfg.track_limit || ac.track_limit || 128;
+        var cfgFile = E('input', { type: 'file', accept: '.cfg,.txt' });
+        var cfgHint = E(
+            'div',
+            { class: 'wr-hint' },
+            _('cfg: %d apps, %d tracked').format(cfg.apps || 0, cfg.tracked || 0),
+        );
+        var imp = E(
+            'button',
+            {
+                class: 'btn cbi-button',
+                click: function () {
+                    var f = cfgFile.files && cfgFile.files[0];
+                    if (!f) {
+                        wr.notify('danger', _('Select a cfg file first'));
+                        return;
+                    }
+                    if (f.size > 4 * 1024 * 1024) {
+                        wr.notify('danger', _('cfg file is too large'));
+                        return;
+                    }
+                    var reader = new FileReader();
+                    reader.onload = function () {
+                        wr.setBusy(imp, true, _('Importing...'));
+                        wr.call('set_app_cfg', {
+                            content: reader.result,
+                            track_limit: tl.value,
+                        })
+                            .then(function (res) {
+                                wr.setBusy(imp, false);
+                                if (!res || !res.ok) {
+                                    wr.notify(
+                                        'danger',
+                                        _('Failed') +
+                                            ': ' +
+                                            ((res && res.error) || 'unknown'),
+                                    );
+                                    return;
+                                }
+                                ac.cfg = ac.cfg || {};
+                                ac.cfg.apps = res.apps;
+                                ac.cfg.tracked = res.tracked;
+                                ac.cfg.track_limit = res.track_limit;
+                                ac.cfg.version = res.version;
+                                ac.tracked = res.tracked;
+                                ac.track_limit = res.track_limit;
+                                tl.value = res.track_limit;
+                                cfgHint.textContent = _(
+                                    'cfg: %d apps, %d tracked',
+                                ).format(res.apps, res.tracked);
+                                wr.notify('success', _('App database imported'));
+                            })
+                            .catch(function () {
+                                wr.setBusy(imp, false);
+                                wr.notify(
+                                    'danger',
+                                    _('Failed') + ': ' + _('request rejected'),
+                                );
+                            });
+                    };
+                    reader.readAsText(f);
+                },
+            },
+            _('Import cfg'),
+        );
         var btn = E(
             'button',
             {
@@ -641,6 +715,7 @@ return view.extend({
                         enabled: ac.enabled,
                         enhanced: cb.checked,
                         strict: stCb.checked ? '1' : '0',
+                        track_limit: tl.value,
                     })
                         .then(function (res) {
                             wr.setBusy(btn, false);
@@ -653,6 +728,13 @@ return view.extend({
                             }
                             ac.enhanced = res.enhanced === true;
                             ac.strict = res.strict === true;
+                            ac.tracked = res.tracked;
+                            ac.track_limit = res.track_limit;
+                            tl.value = res.track_limit;
+                            if (ac.cfg) {
+                                ac.cfg.tracked = res.tracked;
+                                ac.cfg.track_limit = res.track_limit;
+                            }
                             wr.notify(
                                 'success',
                                 cb.checked
@@ -697,12 +779,27 @@ return view.extend({
                     ),
                 ),
             ]),
-            isCap ? E('div', {}, [btn]) : '',
+            E('div', { class: 'wr-form-row' }, [
+                E('label', {}, _('App database (feature.cfg)')),
+                E('div', {}, [cfgFile, ' ', imp]),
+                cfgHint,
+            ]),
+            E('div', { class: 'wr-form-row' }, [
+                E('label', {}, _('App tracking limit')),
+                E('div', {}, [
+                    tl,
+                    E(
+                        'span',
+                        { class: 'wr-hint' },
+                        _('Common apps are tracked first; 16-512.'),
+                    ),
+                ]),
+            ]),
+            canSave ? E('div', {}, [btn]) : '',
         ];
         if (!usable) {
             cb.disabled = true;
             stCb.disabled = true;
-            btn.disabled = true;
             kids.splice(
                 1,
                 0,
@@ -714,6 +811,12 @@ return view.extend({
                         : _('Enable "App Usage & Access Control" on the App Statistics page first.'),
                 ),
             );
+        }
+        if (!canSave) {
+            cfgFile.disabled = true;
+            imp.disabled = true;
+            tl.disabled = true;
+            btn.disabled = true;
         }
         return E('div', { class: 'cbi-section' }, kids);
     },
