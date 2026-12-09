@@ -1220,8 +1220,15 @@ input.wr-switch-input:checked {
     flex-direction: column;
     gap: 1em;
     min-width: 0;
+    width: 100%;
 }
-.wr-page #wr-pair-body .cbi-section {
+.wr-page #wr-pair-body > .wr-col {
+    width: 100%;
+}
+.wr-page #wr-pair-body .cbi-section,
+.wr-two-col > .wr-col > .cbi-section {
+    width: 100%;
+    box-sizing: border-box;
     overflow-x: auto;
 }
 .wr-page .cbi-section,
