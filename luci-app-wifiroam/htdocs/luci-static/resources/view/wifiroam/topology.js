@@ -218,87 +218,6 @@ function clientKey(n) {
     if (/^g[0-9a-f]{12}$/.test(id)) return id;
     return id.replace(/[^0-9a-f]/g, '');
 }
-var APP_ICONS = {
-    wechat: 'wechat',
-    qq: 'qq',
-    douyin: 'douyin',
-    kuaishou: 'kuaishou',
-    bilibili: 'bilibili',
-    xiaohongshu: 'xiaohongshu',
-    weibo: 'weibo',
-    taobao: 'taobao',
-    iqiyi: 'iqiyi',
-    netease_music: 'netease_music',
-    youku: 'youku',
-    mgtv: 'mgtv',
-    zhihu: 'zhihu',
-    toutiao: 'toutiao',
-    xigua: 'xigua',
-    jd: 'jd',
-    pinduoduo: 'pinduoduo',
-    meituan: 'meituan',
-    eleme: 'eleme',
-    dingtalk: 'dingtalk',
-    baidu: 'baidu',
-    ximalaya: 'ximalaya',
-    huya: 'huya',
-    douyu: 'douyu',
-    mihoyo: 'mihoyo',
-    kugou: 'kugou',
-};
-var CAT_ORDER = [
-    'video',
-    'live',
-    'social',
-    'shop',
-    'music',
-    'news',
-    'office',
-    'game',
-    'web',
-    'iot',
-];
-var CAT_NAME = {
-    video: _('Video'),
-    live: _('Live'),
-    social: _('Social'),
-    shop: _('Shopping'),
-    music: _('Music'),
-    news: _('News'),
-    office: _('Office'),
-    game: _('Games'),
-    web: _('Web'),
-    iot: _('Smart Home'),
-};
-function appIcon(id) {
-    var file = APP_ICONS[id];
-    if (!file) return null;
-    return E('img', {
-        class: 'wr-app-ico',
-        src: L.resource('wifiroam/apps/' + file + '.png'),
-        alt: '',
-        'aria-hidden': 'true',
-        style:
-            'width:18px;height:18px;border-radius:4px;object-fit:contain;' +
-            'flex:0 0 18px;display:inline-block;vertical-align:middle',
-    });
-}
-function appCell(id, name, live) {
-    return E(
-        'div',
-        {
-            class: 'wr-app-cell',
-            style: 'display:flex;align-items:center;gap:0.45em;white-space:nowrap',
-        },
-        [
-            appIcon(id),
-            live
-                ? E('span', { class: 'wr-app-live', title: _('In use'), style: 'flex:0 0 7px' })
-                : null,
-            E('span', { class: 'wr-app-name', style: 'line-height:1.35' }, name),
-        ],
-    );
-}
 return view.extend({
     topo: null,
     status: null,
@@ -306,8 +225,6 @@ return view.extend({
     modalOpen: false,
     collapsed: {},
     fetchSeq: 0,
-    appctlReq: 0,
-    appctlSaving: 0,
     floorplan: null,
     floorplanLoaded: false,
     floorplanLoading: null,
@@ -331,9 +248,8 @@ return view.extend({
                 this.topo = res[0];
                 this.status = res[1];
                 this.logs = (res[2] && res[2].events) || [];
-                if (!this.appctlSaving) this.appctl = res[3] || null;
+                this.appctl = res[3] || null;
                 this.redraw();
-                if (this._appRedraw && document.querySelector('.wr-appctl')) this._appRedraw();
                 if (this._statsRedraw && document.querySelector('.wr-stats')) this._statsRedraw();
                 if (this._ratesRedraw && document.querySelector('.wr-dev-rates'))
                     this._ratesRedraw();
@@ -2331,7 +2247,6 @@ return view.extend({
                             click: function () {
                                 self._statsPeriod = t[0];
                                 render();
-                                if (self._appRedraw) self._appRedraw();
                             },
                         },
                         t[1],
@@ -2396,255 +2311,6 @@ return view.extend({
             ]);
         }
         self._statsRedraw = render;
-        render();
-        return box;
-    },
-    refreshAppctl: function (force) {
-        var seq = ++this.appctlReq;
-        return safeCall('appctl_status').then(
-            L.bind(function (res) {
-                if (res && seq === this.appctlReq && (force || !this.appctlSaving))
-                    this.appctl = res;
-                return res;
-            }, this),
-        );
-    },
-    appctlBox: function (n) {
-        var self = this;
-        var box = E('div', { class: 'wr-appctl' });
-        function render(force) {
-            if (!force && document.activeElement && box.contains(document.activeElement)) return;
-            var ac = self.appctl;
-            var mac = clientKey(n);
-            var dev = (ac && ac.devices && ac.devices[mac]) || null;
-            var blocks = (dev && dev.block) || [];
-            var stats = (ac && ac.stats && ac.stats[mac]) || {};
-            var now = Math.floor(Date.now() / 1000);
-            var period = self._statsPeriod || 'today';
-            function pDur(st) {
-                var ds = st.days || {};
-                if (period === 'yesterday') return ds[self.dayStr(1)] || 0;
-                if (period === 'week') {
-                    var s = 0;
-                    Object.keys(ds).forEach(function (k) {
-                        s += ds[k] || 0;
-                    });
-                    return s;
-                }
-                return st.today || ds[self.dayStr(0)] || 0;
-            }
-            function pBytes(st) {
-                var ds = st.bdays || {};
-                if (period === 'yesterday') return ds[self.dayStr(1)] || 0;
-                if (period === 'week') {
-                    var s = 0;
-                    Object.keys(ds).forEach(function (k) {
-                        s += ds[k] || 0;
-                    });
-                    return s;
-                }
-                return st.btoday || ds[self.dayStr(0)] || 0;
-            }
-            var enableCb = null;
-            if (ac && ac.ok) {
-                enableCb = E('input', {
-                    type: 'checkbox',
-                    class: 'wr-switch-input',
-                    change: function (ev) {
-                        var on = ev.target.checked;
-                        ev.target.disabled = true;
-                        self.appctlSaving++;
-                        self.appctlReq++;
-                        function finish() {
-                            return self.refreshAppctl(true).then(function () {
-                                self.appctlSaving--;
-                                render(true);
-                            });
-                        }
-                        wr.call('set_appctl', { enabled: on, enhanced: ac.enhanced === true })
-                            .then(function (res) {
-                                if (res && res.ok)
-                                    wr.notify('success', on ? _('Enabled') : _('Disabled'));
-                                else
-                                    wr.notify(
-                                        'danger',
-                                        _('Failed') + ': ' + ((res && res.error) || _('unknown')),
-                                    );
-                                return finish();
-                            })
-                            .catch(function () {
-                                wr.notify('danger', _('Failed') + ': ' + _('request rejected'));
-                                return finish();
-                            });
-                    },
-                });
-                enableCb.checked = !!ac.enabled;
-            }
-            var head = E('div', { class: 'wr-appctl-head' }, [
-                E('b', {}, _('App Usage & Access Control')),
-                enableCb
-                    ? E('label', { class: 'wr-appctl-switch' }, [enableCb, ' ' + _('Enable')])
-                    : null,
-            ]);
-            if (!ac || !ac.ok) {
-                dom.content(box, [
-                    head,
-                    E(
-                        'div',
-                        { class: 'wr-muted', style: 'margin-top:0.5em' },
-                        ac && ac.error === 'not_cap'
-                            ? _('Configure app control on the main AP')
-                            : _('Cannot reach wifiroamd'),
-                    ),
-                ]);
-                return;
-            }
-            var list = E('div', { class: 'wr-app-rows' });
-            var shown = (ac.apps || []).filter(function (a) {
-                return pDur(stats[a.id] || {}) > 0;
-            });
-            var blockedOnly = (ac.apps || []).filter(function (a) {
-                return blocks.indexOf(a.id) >= 0 && pDur(stats[a.id] || {}) <= 0;
-            });
-            shown.sort(function (a, b) {
-                var diff = pDur(stats[b.id] || {}) - pDur(stats[a.id] || {});
-                return diff || a.name.localeCompare(b.name);
-            });
-            function policySelect(a, blocked) {
-                if (!ac.enabled) return E('span', { class: 'wr-muted' }, '-');
-                var ctl = E(
-                    'select',
-                    {
-                        class: 'cbi-input-select wr-app-sel',
-                        change: function (ev) {
-                            var action = ev.target.value;
-                            ev.target.disabled = true;
-                            self.appctlSaving++;
-                            self.appctlReq++;
-                            function finish() {
-                                return self.refreshAppctl(true).then(function () {
-                                    self.appctlSaving--;
-                                    render(true);
-                                });
-                            }
-                            wr.call('set_app_policy', { mac: mac, app: a.id, action: action })
-                                .then(function (res) {
-                                    if (res && res.ok) wr.notify('success', _('Saved'));
-                                    else
-                                        wr.notify(
-                                            'danger',
-                                            _('Failed') + ': ' + ((res && res.error) || _('unknown')),
-                                        );
-                                    return finish();
-                                })
-                                .catch(function () {
-                                    wr.notify('danger', _('Failed') + ': ' + _('request rejected'));
-                                    return finish();
-                                });
-                        },
-                    },
-                    [
-                        E('option', { value: 'allow' }, _('Allowed')),
-                        E('option', { value: 'block' }, _('Blocked')),
-                    ],
-                );
-                ctl.value = blocked ? 'block' : 'allow';
-                return ctl;
-            }
-            if (!shown.length)
-                list.appendChild(
-                    E(
-                        'div',
-                        { class: 'wr-muted', style: 'padding:0.5em 0' },
-                        _('No app usage yet'),
-                    ),
-                );
-            var identified = 0;
-            var nd = (ac.ndata && ac.ndata[mac]) || {};
-            var tot = 0;
-            if (period === 'yesterday') tot = nd[self.dayStr(1)] || 0;
-            else if (period === 'week') {
-                Object.keys(nd).forEach(function (k) {
-                    tot += nd[k] || 0;
-                });
-            } else tot = nd[self.dayStr(0)] || 0;
-            var rawSum = 0;
-            (ac.apps || []).forEach(function (a) {
-                rawSum += pBytes(stats[a.id] || {});
-            });
-            var scale = rawSum > tot && rawSum > 0 ? tot / rawSum : 1;
-            shown.forEach(function (a) {
-                var st = stats[a.id] || {};
-                var bytes = Math.round(pBytes(st) * scale);
-                identified += bytes;
-                var blocked = blocks.indexOf(a.id) >= 0;
-                var live = st.last && now - st.last < 90;
-                var ctl = policySelect(a, blocked);
-                list.appendChild(
-                    E('div', { class: 'wr-app-row' }, [
-                        appCell(a.id, a.name, live),
-                        E('div', { class: 'wr-app-dur' }, [
-                            E('span', {}, wr.fmtDur(pDur(st))),
-                            E('span', { class: 'wr-total' }, wr.fmtBytes(bytes)),
-                        ]),
-                        ctl,
-                    ]),
-                );
-            });
-            var other = tot - identified;
-            if (other >= 1024) {
-                list.appendChild(
-                    E('div', { class: 'wr-app-row wr-app-other' }, [
-                        E('div', { class: 'wr-app-cell' }, [
-                            E('span', { class: 'wr-app-name' }, _('Other apps')),
-                        ]),
-                        E('div', { class: 'wr-app-dur' }, [
-                            E('span', { class: 'wr-muted' }, '-'),
-                            E('span', { class: 'wr-total' }, wr.fmtBytes(other)),
-                        ]),
-                        E('span', { class: 'wr-muted' }, '-'),
-                    ]),
-                );
-            }
-            var children = [head];
-            if (!ac.enabled)
-                children.push(
-                    E(
-                        'div',
-                        { class: 'wr-muted', style: 'margin:0.4em 0' },
-                        _('Turn on app control to collect usage and enforce rules'),
-                    ),
-                );
-            children.push(list);
-            if (blockedOnly.length) {
-                var blockedList = E('div', { class: 'wr-app-rows wr-app-blocked-only' }, [
-                    E(
-                        'div',
-                        { class: 'wr-appctl-tip' },
-                        _('Blocked apps without usage in this period'),
-                    ),
-                ]);
-                blockedOnly.forEach(function (a) {
-                    blockedList.appendChild(
-                        E('div', { class: 'wr-app-row' }, [
-                            appCell(a.id, a.name, false),
-                            E('span', { class: 'wr-muted' }, _('No usage')),
-                            policySelect(a, true),
-                        ]),
-                    );
-                });
-                children.push(blockedList);
-            }
-            children.push(
-                E(
-                    'div',
-                    { class: 'wr-appctl-tip' },
-                    _('Identified by DNS lookups; encrypted DNS may bypass detection.'),
-                ),
-            );
-            dom.content(box, children);
-        }
-        self._appRedraw = render;
         render();
         return box;
     },
@@ -2925,7 +2591,6 @@ return view.extend({
                 wifi ? E('div', { class: 'wr-dev-rates' }, [upSpan, downSpan]) : null,
                 self.statsBox(n),
                 self.scheduleBox(n).el,
-                self.appctlBox(n),
             ]);
             btns = [
                 E(
@@ -2946,7 +2611,6 @@ return view.extend({
         if (dlg)
             dlg.addEventListener('hide', function () {
                 self.modalOpen = false;
-                self._appRedraw = null;
                 self._statsRedraw = null;
                 self._ratesRedraw = null;
             });

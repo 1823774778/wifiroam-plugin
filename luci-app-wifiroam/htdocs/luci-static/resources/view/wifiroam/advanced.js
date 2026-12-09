@@ -711,7 +711,7 @@ return view.extend({
                     { class: 'wr-hint' },
                     !isCap
                         ? _('App recognition can only be configured on the main AP.')
-                        : _('Enable "App Usage & Access Control" on the Clients page first.'),
+                        : _('Enable "App Usage & Access Control" on the App Statistics page first.'),
                 ),
             );
         }
