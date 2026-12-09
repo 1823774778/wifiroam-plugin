@@ -228,7 +228,7 @@ let udp_sock;           // discovery socket
 let tcp_srv;            // sync listen socket
 
 // 前向声明：ucode 单遍编译不提升函数声明，使用点必须晚于绑定点
-let sap_report, push_aliases_to, push_roam_to, push_backhaul_to, push_offload_to, push_wifi_to, push_guest_to, apply_result_update, apply_backhaul_result_update, apply_wifi_result_update, apply_guest_result_update, ensure_token, reconfigure, conn_close;
+let sap_report, push_aliases_to, push_roam_to, push_backhaul_to, push_offload_to, push_wifi_to, push_guest_to, apply_result_update, apply_backhaul_result_update, apply_wifi_result_update, apply_guest_result_update, ensure_token, reconfigure, conn_close, leave_all_peers, apply_role_change, sap_leave_network;
 // 访客网络：前向声明后置赋值函数（ucode 不提升函数声明）
 let guest_port_sync, guest_after_reload, apply_guest_local, guest_save_local, guest_tick;
 // 需要 local_clients()，只能在它之后绑定
@@ -3705,7 +3705,7 @@ function sap_rx(req) {
 
 // 子AP 退出组网：清掉本地漫游配置并回到未组网状态。
 // CAP 重置角色时也会通过 UDP 广播触发，leave 帧丢失也能跟随退出。
-function sap_leave_network() {
+sap_leave_network = function() {
 	if (state.cfg.role != "sap") return false;
 	push_event("unpaired", "", "");
 	apply_roam_local({ enabled: false, ssids: [], config_ver: 0 }, []);
@@ -3715,7 +3715,7 @@ function sap_leave_network() {
 	save_config();
 	apply_role_change();
 	return true;
-}
+};
 
 function sap_disconnect() {
 	let link = state.link;
