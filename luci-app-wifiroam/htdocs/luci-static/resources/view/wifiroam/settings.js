@@ -814,7 +814,9 @@ return view.extend({
         var self = this;
         var st = this.st || {};
         var isCap = st.role === 'cap';
-        var frag = E('div', {});
+        // 用 wr-col 统一卡片间距；#wr-pair-body 现在既可能位于右栏，
+        // 也可能在主路由布局下独占整行
+        var frag = E('div', { class: 'wr-col' });
         var roleRows = [
             E('tr', {}, [E('td', {}, _('Role')), E('td', {}, wr.roleBadge(st.role))]),
             E('tr', {}, [E('td', {}, _('Device Name')), E('td', {}, st.name || '-')]),
@@ -1013,7 +1015,13 @@ return view.extend({
                 ),
             ]);
         }
-        return E('div', { id: 'wr-set', class: 'wr-page' }, [
+        var isCap = this.st.role === 'cap';
+        var pairBody = E('div', { id: 'wr-pair-body' }, this.buildBody());
+        var rightKids = [this.renderOffload()];
+        // 主路由下设备/配对信息较多，移到两栏下方整行显示；
+        // 其它角色仍保持在右栏，避免页面结构变化过大
+        if (!isCap) rightKids.push(pairBody);
+        var pageKids = [
             wr.css(),
             E('div', { id: 'wr-status' }, wr.statusBar(this.st || {})),
             E('div', { class: 'wr-two-col' }, [
@@ -1021,12 +1029,11 @@ return view.extend({
                     this.renderWifiPanel(),
                     this.renderGuestPanel(),
                 ]),
-                E('div', { class: 'wr-col' }, [
-                    this.renderOffload(),
-                    E('div', { id: 'wr-pair-body' }, this.buildBody()),
-                ]),
+                E('div', { class: 'wr-col' }, rightKids),
             ]),
-        ]);
+        ];
+        if (isCap) pageKids.push(pairBody);
+        return E('div', { id: 'wr-set', class: 'wr-page' }, pageKids);
     },
     handleSaveApply: null,
     handleSave: null,

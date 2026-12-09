@@ -1219,6 +1219,10 @@ input.wr-switch-input:checked {
     display: flex;
     flex-direction: column;
     gap: 1em;
+    min-width: 0;
+}
+.wr-page #wr-pair-body .cbi-section {
+    overflow-x: auto;
 }
 .wr-page .cbi-section,
 .wr-page .wr-panel {
