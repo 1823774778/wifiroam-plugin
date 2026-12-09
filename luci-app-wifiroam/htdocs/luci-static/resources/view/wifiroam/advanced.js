@@ -830,14 +830,22 @@ return view.extend({
             E('div', { id: 'wr-status' }, wr.statusBar(this.st || {})),
             notice,
             E('div', { id: 'wr-pre' }, this.renderChecklist()),
-            form,
-            this.renderAppctlPanel(isCap),
-            E('div', { id: 'wr-apply' }, this.renderApplyResults(this.st.last_apply)),
-            E(
-                'div',
-                { id: 'wr-bh' },
-                E('div', { class: 'wr-hint' }, _('Loading wireless backhaul settings...')),
-            ),
+            E('div', { class: 'wr-two-col' }, [
+                E('div', { class: 'wr-col' }, [form]),
+                E('div', { class: 'wr-col' }, [
+                    this.renderAppctlPanel(isCap),
+                    E('div', { id: 'wr-apply' }, this.renderApplyResults(this.st.last_apply)),
+                    E(
+                        'div',
+                        { id: 'wr-bh' },
+                        E(
+                            'div',
+                            { class: 'wr-hint' },
+                            _('Loading wireless backhaul settings...'),
+                        ),
+                    ),
+                ]),
+            ]),
         ]);
     },
     handleSaveApply: null,

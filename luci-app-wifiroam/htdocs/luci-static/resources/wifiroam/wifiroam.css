@@ -1351,3 +1351,64 @@ input.wr-switch-input:checked {
     }
 }
 
+/* Two-column dashboard layout for the settings pages. */
+.wr-two-col {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 1em;
+    align-items: start;
+}
+.wr-col {
+    display: flex;
+    flex-direction: column;
+    gap: 1em;
+    min-width: 0;
+}
+.wr-two-col .cbi-section {
+    overflow-x: auto;
+}
+
+/* Normalise native table headers/cells; <th> is centred by the browser
+   while <td> is left aligned, which made the AP/member tables look off. */
+.wr-page table {
+    width: 100%;
+    border-collapse: collapse;
+}
+.wr-page table th,
+.wr-page table td {
+    padding: 0.5em 0.6em;
+    text-align: left;
+    vertical-align: middle;
+    border-bottom: 1px solid var(--wr-border);
+}
+.wr-page table th {
+    color: var(--wr-muted);
+    font-weight: 600;
+    white-space: nowrap;
+}
+.wr-page table tr.table-titles th {
+    background: var(--wr-bg-soft);
+}
+.wr-page table tr:last-child td {
+    border-bottom: 0;
+}
+.wr-page table td {
+    word-break: break-word;
+}
+.wr-two-col table th,
+.wr-two-col table td {
+    padding: 0.45em 0.5em;
+}
+.wr-two-col .cbi-input-select,
+.wr-two-col .cbi-input-text,
+.wr-two-col .cbi-input-password {
+    max-width: 100%;
+    box-sizing: border-box;
+}
+@media (max-width: 1000px) {
+    .wr-two-col {
+        grid-template-columns: 1fr;
+    }
+}
+
+

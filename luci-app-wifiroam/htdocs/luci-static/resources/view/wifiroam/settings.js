@@ -1016,10 +1016,16 @@ return view.extend({
         return E('div', { id: 'wr-set', class: 'wr-page' }, [
             wr.css(),
             E('div', { id: 'wr-status' }, wr.statusBar(this.st || {})),
-            this.renderWifiPanel(),
-            this.renderGuestPanel(),
-            this.renderOffload(),
-            E('div', { id: 'wr-pair-body' }, this.buildBody()),
+            E('div', { class: 'wr-two-col' }, [
+                E('div', { class: 'wr-col' }, [
+                    this.renderWifiPanel(),
+                    this.renderGuestPanel(),
+                ]),
+                E('div', { class: 'wr-col' }, [
+                    this.renderOffload(),
+                    E('div', { id: 'wr-pair-body' }, this.buildBody()),
+                ]),
+            ]),
         ]);
     },
     handleSaveApply: null,
