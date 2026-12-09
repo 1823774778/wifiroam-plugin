@@ -222,8 +222,8 @@ return view.extend({
     },
     renderBackhaulResults: function (res) {
         if (!res || !res.results)
-            return E('div', { class: 'wr-result-card' }, [
-                E('h4', {}, _('Backhaul Apply Result')),
+            return E('div', { class: 'cbi-section wr-empty-card' }, [
+                E('h3', {}, _('Backhaul Apply Result')),
                 E('div', { class: 'wr-hint' }, _('No configuration has been applied yet.')),
             ]);
         var pending = 0;
@@ -239,8 +239,8 @@ return view.extend({
         });
         var head = _('Backhaul Apply Result') + ' (v' + (res.ver || '?') + ')';
         if (pending) head += ' — ' + _('%d AP(s) still pending').format(pending);
-        return E('div', { class: 'wr-result-card' }, [
-            E('h4', {}, head),
+        return E('div', { class: 'cbi-section' }, [
+            E('h3', {}, head),
             E(
                 'table',
                 { class: 'table cbi-section-table' },
@@ -402,11 +402,6 @@ return view.extend({
             E('div', { class: 'wr-form-row' }, [E('label', {}, _('Backhaul key')), bhKey]),
             E('div', { class: 'wr-form-row' }, [E('label', {}, _('Backhaul radio')), bhDev]),
             isCap ? E('div', {}, [saveBtn]) : '',
-            E(
-                'div',
-                { id: 'wr-bh-apply' },
-                this.renderBackhaulResults(this.st && this.st.last_backhaul),
-            ),
         ]);
         this.els = this.els || {};
         this.els.bhEnable = bhEnable;
@@ -851,6 +846,11 @@ return view.extend({
                             { class: 'wr-hint' },
                             _('Loading wireless backhaul settings...'),
                         ),
+                    ),
+                    E(
+                        'div',
+                        { id: 'wr-bh-apply' },
+                        this.renderBackhaulResults(this.st.last_backhaul),
                     ),
                 ]),
             ]),

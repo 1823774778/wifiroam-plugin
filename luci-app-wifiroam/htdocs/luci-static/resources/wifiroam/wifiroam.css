@@ -647,16 +647,6 @@ input.wr-switch-input:disabled {
 .wr-page .wr-ap-table table tr:last-child td {
     border-bottom: 1px solid var(--wr-border);
 }
-.wr-result-card {
-    margin-top: 0.8em;
-    padding: 0.7em 0.8em;
-    border: 1px solid var(--wr-border);
-    border-radius: 8px;
-    background: var(--wr-bg-soft);
-}
-.wr-result-card h4 {
-    margin: 0 0 0.5em;
-}
 .wr-empty-card .wr-hint {
     padding: 1em;
     border: 1px dashed var(--wr-border-strong);
