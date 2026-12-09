@@ -236,7 +236,6 @@ return view.extend({
             safeCall('topology'),
             safeCall('status'),
             safeCall('roam_log', { limit: 60 }),
-            safeCall('appctl_status'),
         ]);
     },
     fetch: function () {
@@ -248,9 +247,7 @@ return view.extend({
                 this.topo = res[0];
                 this.status = res[1];
                 this.logs = (res[2] && res[2].events) || [];
-                this.appctl = res[3] || null;
                 this.redraw();
-                if (this._statsRedraw && document.querySelector('.wr-stats')) this._statsRedraw();
                 if (this._ratesRedraw && document.querySelector('.wr-dev-rates'))
                     this._ratesRedraw();
                 var ts = document.getElementById('wr-refresh-ts');
@@ -2190,215 +2187,10 @@ return view.extend({
                 self.modalOpen = false;
             });
     },
-    dayStr: function (offset) {
-        var base =
-            this.appctl && this.appctl.day ? new Date(this.appctl.day + 'T00:00:00') : new Date();
-        var d = new Date(base.getTime() - offset * 86400000);
-        var p = function (x) {
-            return (x < 10 ? '0' : '') + x;
-        };
-        return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate());
-    },
-    statsBox: function (n) {
-        var self = this;
-        var mac = clientKey(n);
-        var box = E('div', { class: 'wr-stats' });
-        function onlineDays() {
-            var ac = self.appctl;
-            return (ac && ac.online && ac.online[mac]) || {};
-        }
-        function periodSec() {
-            var ds = onlineDays(),
-                p = self._statsPeriod || 'today';
-            if (p === 'yesterday') return ds[self.dayStr(1)] || 0;
-            if (p === 'week') {
-                var s = 0;
-                for (var i = 0; i < 7; i++) s += ds[self.dayStr(i)] || 0;
-                return s;
-            }
-            return ds[self.dayStr(0)] || 0;
-        }
-        function periodBytes() {
-            var ac = self.appctl;
-            var ds = (ac && ac.ndata && ac.ndata[mac]) || {};
-            var p = self._statsPeriod || 'today';
-            if (p === 'yesterday') return ds[self.dayStr(1)] || 0;
-            if (p === 'week') {
-                var s = 0;
-                for (var i = 0; i < 7; i++) s += ds[self.dayStr(i)] || 0;
-                return s;
-            }
-            return ds[self.dayStr(0)] || 0;
-        }
-        function render() {
-            var p = self._statsPeriod || 'today';
-            var tabs = E(
-                'div',
-                { class: 'wr-tabs' },
-                [
-                    ['yesterday', _('Yesterday')],
-                    ['today', _('Today')],
-                    ['week', _('Last 7 days')],
-                ].map(function (t) {
-                    return E(
-                        'button',
-                        {
-                            class: 'wr-tab' + (p === t[0] ? ' active' : ''),
-                            click: function () {
-                                self._statsPeriod = t[0];
-                                render();
-                            },
-                        },
-                        t[1],
-                    );
-                }),
-            );
-            var ds = onlineDays();
-            var chart = svg('svg', { viewBox: '0 0 320 96', class: 'wr-chart' });
-            [6, 12, 18, 24].forEach(function (h) {
-                var y = 76 - (h * 70) / 24;
-                chart.appendChild(
-                    svg('line', {
-                        x1: 34,
-                        y1: y,
-                        x2: 320,
-                        y2: y,
-                        stroke: '#eceff1',
-                        'stroke-width': 1,
-                    }),
-                );
-                chart.appendChild(
-                    svg('text', { x: 32, y: y + 3, 'text-anchor': 'end' }, _('%dh').format(h)),
-                );
-            });
-            var slot = (320 - 34) / 7;
-            for (var i = 6; i >= 0; i--) {
-                var key = self.dayStr(i);
-                var sec = ds[key] || 0;
-                var h = Math.max(sec > 0 ? 1.5 : 0, (sec * 70) / 86400);
-                var cx = 34 + (6 - i) * slot + slot / 2;
-                var bar = svg('rect', {
-                    x: cx - 11,
-                    y: 76 - h,
-                    width: 22,
-                    height: h,
-                    rx: 2,
-                    fill: i === 0 ? '#1e88e5' : '#64b5f6',
-                });
-                bar.appendChild(svg('title', {}, key + ' ' + (sec > 0 ? wr.fmtDur(sec) : '0')));
-                chart.appendChild(bar);
-                chart.appendChild(
-                    svg(
-                        'text',
-                        { x: cx, y: 90, 'text-anchor': 'middle' },
-                        key.slice(5).replace('-', '.'),
-                    ),
-                );
-            }
-            dom.content(box, [
-                E('div', { class: 'wr-stats-head' }, [E('b', {}, _('Usage stats')), tabs]),
-                E('div', { class: 'wr-dev-online wr-stats-online' }, [
-                    E('div', {}, [
-                        E('div', { class: 'wr-cap' }, _('Online time')),
-                        E('div', { class: 'wr-big' }, wr.fmtDur(periodSec())),
-                    ]),
-                    E('div', {}, [
-                        E('div', { class: 'wr-cap' }, _('Traffic')),
-                        E('div', { class: 'wr-big' }, wr.fmtBytes(periodBytes())),
-                    ]),
-                ]),
-                chart,
-            ]);
-        }
-        self._statsRedraw = render;
-        render();
-        return box;
-    },
-    scheduleBox: function (n) {
-        var mn = clientKey(n);
-        var requestSeq = 0;
-        var btn = E('button', { class: 'btn cbi-button-positive', disabled: true }, _('Save'));
-        var ctl;
-        function refresh() {
-            var seq = ++requestSeq;
-            return wr.safeCall('ban_list').then(function (res) {
-                if (seq !== requestSeq) return;
-                if (!res || !res.ok) {
-                    ctl.setBusy(true);
-                    btn.disabled = true;
-                    ctl.setStatus('', _('Configure on the main AP'));
-                    return;
-                }
-                ctl.setBusy(false);
-                ctl.setEnabled(res.enabled !== false);
-                var rule = null;
-                (res.items || []).forEach(function (b) {
-                    if (clientKey(b) === mn) rule = b;
-                });
-                if (rule) ctl.load(rule);
-                else {
-                    ctl.clear();
-                    ctl.setStatus('', _('No rule yet'));
-                }
-                btn.disabled = false;
-            });
-        }
-        ctl = wr.scheduleControls({
-            mac: mn,
-            loading: true,
-            enabled: false,
-            onEnable: function (on) {
-                requestSeq++;
-                ctl.setBusy(true);
-                btn.disabled = true;
-                wr.call('set_ban', { enabled: on })
-                    .then(function (res) {
-                        if (res && res.ok) wr.notify('success', on ? _('Enabled') : _('Disabled'));
-                        else
-                            wr.notify(
-                                'danger',
-                                _('Failed') + ': ' + ((res && res.error) || _('unknown')),
-                            );
-                        return refresh();
-                    })
-                    .catch(function () {
-                        wr.notify('danger', _('Failed') + ': ' + _('request rejected'));
-                        return refresh();
-                    });
-            },
-        });
-        btn.addEventListener('click', function () {
-            if (!ctl.read().weekdays.length) {
-                wr.notify('danger', _('Select at least one day'));
-                return;
-            }
-            requestSeq++;
-            wr.setBusy(btn, true, _('Saving...'));
-            ctl.setBusy(true);
-            ctl.save({ name: n.name || '' })
-                .then(function (res) {
-                    wr.setBusy(btn, false);
-                    if (res && res.ok) wr.notify('success', _('Saved'));
-                    else
-                        wr.notify('danger', _('Failed') + ': ' + ((res && res.error) || _('unknown')));
-                    return refresh();
-                })
-                .catch(function () {
-                    wr.setBusy(btn, false);
-                    wr.notify('danger', _('Failed') + ': ' + _('request rejected'));
-                    return refresh();
-                });
-        });
-        ctl.actions.appendChild(btn);
-        ctl.setStatus('', _('Loading...'));
-        refresh();
-        return ctl;
-    },
     // ---- Client detail dialog ----
     openDetail: function (n) {
         var self = this;
         this.modalOpen = true;
-        this._statsPeriod = 'today';
         var rows = [];
         function row(k, v) {
             rows.push(E('tr', {}, [E('td', {}, k), E('td', {}, v == null || v === '' ? '-' : v)]));
@@ -2589,8 +2381,6 @@ return view.extend({
                 E('div', { class: 'wr-dev-info' }, infoLines),
                 nameEditRow,
                 wifi ? E('div', { class: 'wr-dev-rates' }, [upSpan, downSpan]) : null,
-                self.statsBox(n),
-                self.scheduleBox(n).el,
             ]);
             btns = [
                 E(
@@ -2611,7 +2401,6 @@ return view.extend({
         if (dlg)
             dlg.addEventListener('hide', function () {
                 self.modalOpen = false;
-                self._statsRedraw = null;
                 self._ratesRedraw = null;
             });
     },
@@ -2640,7 +2429,6 @@ return view.extend({
         this.topo = data[0];
         this.status = data[1];
         this.logs = (data[2] && data[2].events) || [];
-        this.appctl = data[3] || null;
         this.logFilter = this.logFilter || { type: '', name: '', mac: '', info: '' };
         if (!this.themeId) {
             var saved = null;

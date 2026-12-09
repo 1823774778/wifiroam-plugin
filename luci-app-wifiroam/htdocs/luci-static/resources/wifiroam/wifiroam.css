@@ -1682,6 +1682,39 @@ input.wr-switch-input:checked {
     cursor: pointer;
     white-space: nowrap;
 }
+.wr-apps-stats {
+    border: 1px solid var(--wr-border);
+    border-radius: 6px;
+    background: var(--wr-bg-low);
+    margin-bottom: 0.7em;
+    padding: 0.6em 0.7em;
+}
+.wr-apps-stats-head {
+    align-items: center;
+    display: flex;
+    gap: 0.5em;
+    justify-content: space-between;
+    margin-bottom: 0.35em;
+}
+.wr-apps-stats-online {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4em 1.8em;
+    margin-bottom: 0.2em;
+}
+.wr-apps-stats .wr-chart {
+    display: block;
+    height: auto;
+    width: 100%;
+}
+.wr-apps-big {
+    color: var(--wr-text-strong);
+    font-size: 1.25em;
+    font-weight: 600;
+}
+.wr-apps-sched {
+    margin-top: 0.8em;
+}
 .wr-apps-summary {
     display: grid;
     gap: 0.8em;

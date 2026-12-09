@@ -6,6 +6,14 @@
 'require wifiroam.common as wr';
 'require wifiroam.appicons as ai';
 
+var SVGNS = 'http://www.w3.org/2000/svg';
+function svgNode(tag, attrs) {
+    var n = document.createElementNS(SVGNS, tag);
+    Object.keys(attrs || {}).forEach(function (k) {
+        n.setAttribute(k, attrs[k]);
+    });
+    return n;
+}
 function safeCall(method, args) {
     return wr.call(method, args).catch(function () {
         return null;
@@ -24,6 +32,7 @@ function pct(part, total) {
 return view.extend({
     ac: null,
     history: null,
+    ban: null,
     nameMap: {},
     period: 'today',
     metric: 'time',
@@ -39,7 +48,11 @@ return view.extend({
     _focusSearch: false,
 
     load: function () {
-        return Promise.all([safeCall('appctl_status'), safeCall('device_history')]);
+        return Promise.all([
+            safeCall('appctl_status'),
+            safeCall('device_history'),
+            safeCall('ban_list'),
+        ]);
     },
     buildNames: function (h) {
         var map = {};
@@ -111,6 +124,155 @@ return view.extend({
             s += od[d] || 0;
         });
         return s;
+    },
+    statsBlock: function (mac) {
+        var online = this.deviceOnline(mac);
+        var traffic = this.deviceTraffic(mac);
+        var od = (this.ac.online && this.ac.online[mac]) || {};
+        var chart = svgNode('svg', { viewBox: '0 0 320 96', class: 'wr-chart' });
+        [6, 12, 18, 24].forEach(function (h) {
+            var y = 76 - (h * 70) / 24;
+            chart.appendChild(
+                svgNode('line', {
+                    x1: 34,
+                    y1: y,
+                    x2: 320,
+                    y2: y,
+                    stroke: 'var(--wr-border)',
+                    'stroke-width': 1,
+                }),
+            );
+            var label = svgNode('text', { x: 32, y: y + 3, 'text-anchor': 'end' });
+            label.textContent = h + 'h';
+            chart.appendChild(label);
+        });
+        var slot = (320 - 34) / 7;
+        for (var i = 6; i >= 0; i--) {
+            var key = this.dayStr(i);
+            var sec = od[key] || 0;
+            var hbar = Math.max(sec > 0 ? 1.5 : 0, (sec * 70) / 86400);
+            var cx = 34 + (6 - i) * slot + slot / 2;
+            var bar = svgNode('rect', {
+                x: cx - 11,
+                y: 76 - hbar,
+                width: 22,
+                height: hbar,
+                rx: 2,
+                fill: i === 0 ? '#1e88e5' : '#64b5f6',
+            });
+            var tip = svgNode('title');
+            tip.textContent = key + ' ' + (sec > 0 ? wr.fmtDur(sec) : '0');
+            bar.appendChild(tip);
+            chart.appendChild(bar);
+            var dayLabel = svgNode('text', { x: cx, y: 90, 'text-anchor': 'middle' });
+            dayLabel.textContent = key.slice(5).replace('-', '.');
+            chart.appendChild(dayLabel);
+        }
+        return E('div', { class: 'wr-apps-stats' }, [
+            E('div', { class: 'wr-apps-stats-head' }, [
+                E('b', {}, _('Usage stats')),
+                E('span', { class: 'wr-hint' }, _('Last 7 days')),
+            ]),
+            E('div', { class: 'wr-apps-stats-online' }, [
+                E('div', {}, [
+                    E('div', { class: 'wr-apps-cap' }, _('Online time')),
+                    E('div', { class: 'wr-apps-big' }, wr.fmtDur(online)),
+                ]),
+                E('div', {}, [
+                    E('div', { class: 'wr-apps-cap' }, _('Traffic')),
+                    E('div', { class: 'wr-apps-big' }, wr.fmtBytes(traffic)),
+                ]),
+            ]),
+            chart,
+        ]);
+    },
+    banRule: function (mac) {
+        var rule = null;
+        ((this.ban && this.ban.items) || []).forEach(function (b) {
+            if (keyOf(b.mac || b) === mac) rule = b;
+        });
+        return rule;
+    },
+    scheduleBlock: function (mac) {
+        var self = this;
+        var ok = !!(this.ban && this.ban.ok);
+        var btn = E(
+            'button',
+            { class: 'btn cbi-button-positive', disabled: true },
+            _('Save'),
+        );
+        var ctl = wr.scheduleControls({
+            mac: mac,
+            loading: !ok,
+            enabled: ok && this.ban.enabled !== false,
+            onEnable: function (on) {
+                if (!ok) return;
+                ctl.setBusy(true);
+                btn.disabled = true;
+                wr.call('set_ban', { enabled: on })
+                    .then(function (res) {
+                        if (res && res.ok)
+                            wr.notify('success', on ? _('Enabled') : _('Disabled'));
+                        else
+                            wr.notify(
+                                'danger',
+                                _('Failed') + ': ' + ((res && res.error) || _('unknown')),
+                            );
+                        return self.refresh().then(function () {
+                            self.renderBody();
+                        });
+                    })
+                    .catch(function () {
+                        wr.notify('danger', _('Failed') + ': ' + _('request rejected'));
+                        return self.refresh().then(function () {
+                            self.renderBody();
+                        });
+                    });
+            },
+        });
+        if (!ok) {
+            ctl.setBusy(true);
+            ctl.setStatus('', _('Configure on the main AP'));
+        } else {
+            var rule = this.banRule(mac);
+            if (rule) ctl.load(rule);
+            else {
+                ctl.clear();
+                ctl.setStatus('', _('No rule yet'));
+            }
+            btn.disabled = false;
+        }
+        btn.addEventListener('click', function () {
+            if (!ok) return;
+            if (!ctl.read().weekdays.length) {
+                wr.notify('danger', _('Select at least one day'));
+                return;
+            }
+            wr.setBusy(btn, true, _('Saving...'));
+            ctl.setBusy(true);
+            ctl.save({ name: self.devName(mac) })
+                .then(function (res) {
+                    wr.setBusy(btn, false);
+                    if (res && res.ok) wr.notify('success', _('Saved'));
+                    else
+                        wr.notify(
+                            'danger',
+                            _('Failed') + ': ' + ((res && res.error) || _('unknown')),
+                        );
+                    return self.refresh().then(function () {
+                        self.renderBody();
+                    });
+                })
+                .catch(function () {
+                    wr.setBusy(btn, false);
+                    wr.notify('danger', _('Failed') + ': ' + _('request rejected'));
+                    return self.refresh().then(function () {
+                        self.renderBody();
+                    });
+                });
+        });
+        ctl.actions.appendChild(btn);
+        return ctl.el;
     },
     deviceApps: function (mac) {
         var stats = (this.ac && this.ac.stats && this.ac.stats[mac]) || {};
@@ -387,6 +549,7 @@ return view.extend({
                 if (seq !== this.reqSeq) return;
                 this.ac = res[0] || null;
                 this.history = res[1] || null;
+                this.ban = res[2] || null;
                 this.buildNames(this.history);
                 if (this.saving > 0 || this.hasFocus()) return;
                 this.renderBody();
@@ -653,6 +816,7 @@ return view.extend({
             });
             var other = t.traffic - t.bytes;
             body = E('div', { class: 'wr-apps-device-body' }, [
+                this.statsBlock(mac),
                 E('div', { class: 'wr-apps-device-actions' }, [
                     this.ac.enabled
                         ? E(
@@ -696,6 +860,7 @@ return view.extend({
                           E('span', { class: 'wr-muted' }, '-'),
                       ])
                     : null,
+                E('div', { class: 'wr-apps-sched' }, [this.scheduleBlock(mac)]),
                 E(
                     'div',
                     { class: 'wr-appctl-tip' },
@@ -901,6 +1066,7 @@ return view.extend({
     render: function (data) {
         this.ac = data[0] || null;
         this.history = data[1] || null;
+        this.ban = data[2] || null;
         this.buildNames(this.history);
         poll.add(L.bind(this.refresh, this), 15);
         this.bodyEl = E('div', { id: 'wr-apps-body' });
