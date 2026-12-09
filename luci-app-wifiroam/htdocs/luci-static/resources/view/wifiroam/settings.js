@@ -801,11 +801,6 @@ return view.extend({
                         ? _('This device is now the main AP (CAP)')
                         : _('This device is now unconfigured'),
                 );
-                // Wi-Fi/访客面板在页面加载时按角色构建，角色切换后重新加载页面，
-                // 避免用户误以为还要重启插件服务才能出现主 AP 设置项。
-                window.setTimeout(function () {
-                    window.location.reload();
-                }, 800);
             })
             .catch(function () {
                 wr.notify('danger', _('Failed') + ': ' + _('request rejected'));

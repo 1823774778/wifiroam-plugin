@@ -77,7 +77,7 @@ function themeColor(names, fallback) {
     return fallback;
 }
 function resolveTheme(id) {
-    var base = THEMES[id] || THEMES.map;
+    var base = THEMES[id] || THEMES.classic;
     var bg = themeColor(['--wr-bg', '--background-color-high', '--surface-color'], '#fff');
     var soft = themeColor(
         ['--wr-bg-soft', '--background-color-medium', '--surface-muted'],
@@ -2983,7 +2983,7 @@ return view.extend({
             try {
                 saved = window.localStorage.getItem('wr.topo.theme');
             } catch (e) {}
-            this.themeId = THEMES[saved] ? saved : 'map';
+            this.themeId = THEMES[saved] ? saved : 'classic';
         }
         this.watchTheme();
         poll.add(L.bind(this.fetch, this), 15);

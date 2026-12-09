@@ -2425,6 +2425,12 @@ function udp_rx() {
 		if (length(mn) != 12 || mn == macnorm(state.self.mac)) continue;
 
 		if (msg.role == "unconfigured") {
+			// 主AP 被重置后会重新广播为 unconfigured：已组网的子AP
+			// 跟随退出，即使 leave 帧丢失也能回到未组网状态
+			if (state.cfg.role == "sap" &&
+			    (state.link?.cap_mac == mn ||
+			     (state.cfg.cap_ip != "" && msg.ip == state.cfg.cap_ip)))
+				uloop.timer(100, sap_leave_network);
 			state.discovered[mn] = {
 				mac: uc(msg.mac), ip: msg.ip ?? peer.address,
 				name: msg.name, model: msg.model,
@@ -3030,7 +3036,7 @@ function devlist_view() {
 		while (j >= 0 && aps[j].name > x.name) { aps[j + 1] = aps[j]; j--; }
 		aps[j + 1] = x;
 	}
-	return { now, devices: out, aps };
+	return { now, devices: out, aps, role: state.cfg.role };
 }
 
 // --------------------------------------------------------------- Wake-on-LAN
@@ -3691,18 +3697,24 @@ function sap_rx(req) {
 		break;
 	case "leave":
 		req.reply({ ok: true });
-		push_event("unpaired", "", "");
-		uloop.timer(300, function() {
-			apply_roam_local({ enabled: false, ssids: [], config_ver: 0 }, []);
-			state.cfg.role = "unconfigured";
-			state.cfg.token = "";
-			state.cfg.cap_ip = "";
-			save_config();
-			reconfigure();
-		});
+		uloop.timer(300, sap_leave_network);
 		break;
 	}
 	return 0;
+}
+
+// 子AP 退出组网：清掉本地漫游配置并回到未组网状态。
+// CAP 重置角色时也会通过 UDP 广播触发，leave 帧丢失也能跟随退出。
+function sap_leave_network() {
+	if (state.cfg.role != "sap") return false;
+	push_event("unpaired", "", "");
+	apply_roam_local({ enabled: false, ssids: [], config_ver: 0 }, []);
+	state.cfg.role = "unconfigured";
+	state.cfg.token = "";
+	state.cfg.cap_ip = "";
+	save_config();
+	apply_role_change();
+	return true;
 }
 
 function sap_disconnect() {
@@ -3817,7 +3829,8 @@ function srv_rx(conn, req) {
 			save_config();
 			req.reply({ ok: true });
 			push_event("paired", "", args.cap_ip ?? "");
-			uloop.timer(300, reconfigure);
+			// 配对成为 SAP 后同样补齐运行态初始化，无需重启守护进程
+			uloop.timer(300, apply_role_change);
 			return 0;
 		}
 		if (req.type == "auth") {
@@ -4004,6 +4017,23 @@ function peer_link_dead(mn, what) {
 	p.chan = null;
 	if (p.conn) { let c = p.conn; p.conn = null; conn_close(c); }
 }
+
+// CAP 重置角色前通知所有已认证子AP退出组网，避免它们继续守着
+// 已经不存在的 token/CAP
+leave_all_peers = function() {
+	let sent = 0;
+	for (let mn, p in state.peers) {
+		if (!p.authed || !p.chan) continue;
+		try {
+			p.chan.defer({
+				method: "leave", data: {},
+				data_cb: function() {}, cb: function() {},
+			});
+			sent++;
+		} catch (e) {}
+	}
+	return sent;
+};
 
 push_aliases_to = function(mn) {
 	let p = state.peers[mn];
@@ -4425,6 +4455,7 @@ let api_obj = {
 				return libubus.STATUS_INVALID_ARGUMENT;
 			if (r == "sap")
 				return { ok: false, error: "sap_via_pairing" };
+			let was_cap = state.cfg.role == "cap";
 			state.cfg.role = r;
 			if (r == "cap") ensure_token();
 			if (r == "unconfigured") {
@@ -4432,25 +4463,14 @@ let api_obj = {
 				state.cfg.cap_ip = "";
 			}
 			save_config();
-			// 运行中切换角色：补齐启动流程里只在进程启动时执行、且与角色
-			// 相关的一次性初始化。否则本机网口/IP（detect_self）、应用管控
-			// 规则与 wifiroam-dpi（appctl_load）仍是启动时的状态，必须重启
-			// 守护进程才生效。
-			detect_self();
-			if (r == "cap") {
-				appctl_load();
-				ban_reload_enabled();
-				roam_default_init();
+			if (r == "unconfigured") {
+				// 先让所有在线子AP退出组网，再清理本机；稍等片刻
+				// 让 leave 帧写出去，避免连接被立即断开
+				if (was_cap) leave_all_peers();
+				uloop.timer(400, apply_role_change);
 			} else {
-				// 降级后清掉 CAP 侧的 nft 集合、DPI 进程和 dnsmasq 的
-				// nftset 引用，避免残留规则继续生效
-				let dirty = appctl_dnsmasq_sync(false);
-				appctl_table_remove();
-				appctl_hw_suspend(false);
-				if (dirty)
-					cmd_output("/etc/init.d/dnsmasq restart >/dev/null 2>&1");
+				apply_role_change();
 			}
-			reconfigure();
 			return { ok: true, role: r };
 		},
 	},
@@ -5212,6 +5232,29 @@ reconfigure = function() {
 	state.pin_last = {};
 	send_hello();
 	ban_apply(true);
+};
+
+// 运行中切换角色（手动设为主AP / 配对被添加为子AP / 重置）时，补齐
+// main() 里只在启动时执行且与角色相关的一次性初始化；否则必须重启
+// 守护进程才生效。
+apply_role_change = function() {
+	load_config();
+	let role = state.cfg.role;
+	detect_self();
+	if (role == "cap") {
+		appctl_load();
+		ban_reload_enabled();
+		roam_default_init();
+	} else {
+		// 退出 CAP 时清掉应用管控的 nft 集合、DPI 进程和 dnsmasq
+		// 的 nftset 引用，避免残留规则继续生效
+		let dirty = appctl_dnsmasq_sync(false);
+		appctl_table_remove();
+		appctl_hw_suspend(false);
+		if (dirty)
+			cmd_output("/etc/init.d/dnsmasq restart >/dev/null 2>&1");
+	}
+	reconfigure();
 };
 
 // 插件启用后按默认设置开启漫游：首次启动（从未保存过漫游配置）时，

@@ -32,6 +32,22 @@
     } catch (e) {}
 })();
 
+var lastRole = null;
+// 角色变化（主 AP 重置 / 子 AP 配对或退出组网）后整页重建，
+// 让按角色构建的面板立即切换到新状态。
+function noteRole(role) {
+    if (!role) return;
+    if (lastRole == null) {
+        lastRole = role;
+        return;
+    }
+    if (lastRole === role) return;
+    lastRole = role;
+    window.setTimeout(function () {
+        window.location.reload();
+    }, 600);
+}
+
 return baseclass.extend({
     css: function () {
         return E('link', {
@@ -50,9 +66,14 @@ return baseclass.extend({
     },
     // Same as call(), but a daemon failure resolves to null instead of rejecting.
     safeCall: function (method, args) {
-        return this.call(method, args).catch(function () {
-            return null;
-        });
+        return this.call(method, args)
+            .then(function (res) {
+                if (res && res.role) noteRole(res.role);
+                return res;
+            })
+            .catch(function () {
+                return null;
+            });
     },
     notify: function (kind, msg) {
         var host = document.getElementById('wr-toast-host');
