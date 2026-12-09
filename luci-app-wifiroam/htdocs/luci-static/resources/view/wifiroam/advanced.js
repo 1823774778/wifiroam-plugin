@@ -368,8 +368,8 @@ return view.extend({
         }
         function autoMode() {
             if (!caps.wireless) return 'wired_only';
-            if (capOk('mesh')) return 'mesh';
             if (capOk('wds')) return 'wds';
+            if (capOk('mesh')) return 'mesh';
             if (capOk('relayd')) return 'relayd';
             return 'wired_only';
         }
@@ -454,7 +454,7 @@ return view.extend({
                         ? _('Relayd backhaul: the main AP runs a hidden AP, the sub AP joins as a client and relayd bridges the link at layer 2. Requires AP+STA concurrency.')
                         : m === 'wired_only'
                           ? _('This device has no usable wireless backhaul; use a wired uplink.')
-                          : _('Automatically picks Mesh → WDS → Relayd → Wired only based on runtime capabilities. Saving restarts Wi-Fi briefly.');
+                          : _('Automatically picks WDS → Mesh → Relayd → Wired only based on runtime capabilities. Saving restarts Wi-Fi briefly.');
             descEl.textContent = desc;
         }
         bhMode.addEventListener('change', refreshMode);

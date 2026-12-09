@@ -583,8 +583,8 @@ msgstr "relayd 回程：主路由运行隐藏 AP，子路由以客户端接入�
 msgid "This device has no usable wireless backhaul; use a wired uplink."
 msgstr "本机没有可用的无线回程方式，请使用有线回程。"
 
-msgid "Automatically picks Mesh → WDS → Relayd → Wired only based on runtime capabilities. Saving restarts Wi-Fi briefly."
-msgstr "根据运行时能力自动选择 Mesh → WDS → relayd → 仅有线。保存后 Wi-Fi 会短暂重启。"
+msgid "Automatically picks WDS → Mesh → Relayd → Wired only based on runtime capabilities. Saving restarts Wi-Fi briefly."
+msgstr "根据运行时能力自动选择 WDS → Mesh → relayd → 仅有线。保存后 Wi-Fi 会短暂重启。"
 
 msgid "No wireless radio detected; only wired backhaul is available."
 msgstr "未检测到无线网卡，仅支持有线回程。"

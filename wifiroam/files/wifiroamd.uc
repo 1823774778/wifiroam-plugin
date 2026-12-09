@@ -35,7 +35,7 @@ const BACKHAUL_DEFAULT_SSID = "wifiroam-bh";
 const BACKHAUL_CAPS_PATH = ALIAS_DIR + "/caps.json";
 const BACKHAUL_MODES = [ "auto", "mesh", "wds", "relayd" ];
 // 能力探测逻辑版本：升级探测规则后旧 caps.json 必须失效重算
-const CAPS_VER = 2;
+const CAPS_VER = 3;
 
 // 终端历史、固定 AP、定时断网
 const DEVICES_PATH = ALIAS_DIR + "/devices.json";
@@ -273,6 +273,7 @@ let state = {
 	prev_owner: null,   // CAP 视角 macnorm -> 归属 AP（跨 AP 迁移事件；null = 首轮抑制）
 	roam_ver_applied: 0,
 	backhaul_ver_applied: 0,
+	backhaul_check_ts: 0,    // CAP: 上次无线回程离线自检时间
 	steer_last: {},     // macnorm -> 上次 BSS Transition 引导时间
 	steer_tries: {},    // macnorm -> 连续引导无果次数
 	steer_mute: {},     // macnorm -> 强制断开后的静音截止时间
@@ -3789,7 +3790,10 @@ function select_backhaul_mode(caps, requested) {
 	if (requested && requested != "auto") {
 		return backhaul_mode_ok(caps, requested) ? requested : null;
 	}
-	for (let m in [ "mesh", "wds", "relayd" ])
+	// 自动模式优先 WDS：它只占用 AP/STA 两个接口，兼容性最好；
+	// 802.11s 需要额外的 mesh vdev，部分厂商固件（如 ath11k + NSS）
+	// 虽然 iw phy 声明 mesh point，实际却无法创建第三个 vdev。
+	for (let m in [ "wds", "mesh", "relayd" ])
 		if (backhaul_mode_ok(caps, m)) return m;
 	return "wired_only";
 }
@@ -3910,7 +3914,9 @@ function apply_backhaul_local(bh, role) {
 			cur.set("wireless", BACKHAUL_SECTION, "mode", "mesh");
 			cur.set("wireless", BACKHAUL_SECTION, "mesh_id", bh.ssid);
 			cur.set("wireless", BACKHAUL_SECTION, "mesh_fwding", "1");
-			cur.set("wireless", BACKHAUL_SECTION, "encryption", "psk2+ccmp");
+			// 802.11s 在 LuCI 的加密兼容表里只接受 SAE（WPA3），
+			// 用 psk2+ccmp 会被判定不兼容且无法建链
+			cur.set("wireless", BACKHAUL_SECTION, "encryption", "sae");
 			cur.set("wireless", BACKHAUL_SECTION, "key", bh.key);
 			cur.set("wireless", BACKHAUL_SECTION, "network", "lan");
 			cur.set("wireless", dev, "channel", ch);
@@ -4006,14 +4012,23 @@ function apply_backhaul_local(bh, role) {
 	         fallback: mode != requested, error: ok ? null : "relayd_template" };
 }
 
-// 应用后自检：失败则标记该模式不可用，CAP 自动切换下一个候选并重新下发
-backhaul_selfcheck = function(mode, ver, role, tries) {
-	if (mode == "wired_only") return;
-	// 没有已认证成员时无法验证链路，避免把单机场景误判为失败
-	let has_peer = false;
-	for (let mn, p in state.peers)
-		if (p.authed) has_peer = true;
-	if (!has_peer) return;
+// 应用后自检：失败则标记该模式不可用，本地切到下一个候选；
+// CAP 还会把新配置推给成员 AP。
+backhaul_selfcheck = function(mode, ver, role, tries, force) {
+	if (mode == "wired_only" || mode == "") return;
+	if (role == "sap") {
+		// 网线在位时 STA 被 backhaul_tick 主动禁用，此时无法自检也不应判失败
+		if (ethernet_uplink_port()) return;
+	} else if (!force) {
+		// CAP：没有已认证成员，或成员全部走有线时都无法验证无线链路
+		let has_peer = false, need_wireless = false;
+		for (let mn, p in state.peers) {
+			if (!p.authed) continue;
+			has_peer = true;
+			if ((p.info?.uplink?.type ?? "") != "wired") need_wireless = true;
+		}
+		if (!has_peer || !need_wireless) return;
+	}
 	let ifname = backhaul_ifname();
 	let ok = false;
 	if (mode == "mesh") {
@@ -4033,8 +4048,10 @@ backhaul_selfcheck = function(mode, ver, role, tries) {
 		push_event("backhaul_selfcheck", "", sprintf("%s ok", mode));
 		return;
 	}
-	// 无线关联 + 802.11s 建链在低端设备上可能超过 30s，给到约 60s
-	if (tries < 12) {
+	// mesh 接口迟迟建不出来说明驱动/固件不支持（如 ath11k+NSS 报 -95），
+	// 20s 后提前判定失败；关联类超时则给到约 60s。
+	let mesh_noiface = mode == "mesh" && ifname == "" && tries >= 4;
+	if (!mesh_noiface && tries < 12) {
 		uloop.timer(5000, function() {
 			backhaul_selfcheck(mode, ver, role, tries + 1);
 		});
@@ -4045,7 +4062,8 @@ backhaul_selfcheck = function(mode, ver, role, tries) {
 	log("backhaul selfcheck failed: " + mode);
 	push_event("backhaul_fallback", "",
 		sprintf("%s failed: %s", mode, reason));
-	if (role != "cap") return;
+	// CAP 与 SAP 都本地切到下一个候选：SAP 拔掉网线后已失去 CAP 控制通道，
+	// 只能自己完成降级，两端按同一优先顺序最终收敛到同一方式。
 	let caps = backhaul_caps(false);
 	let next = select_backhaul_mode(caps, "auto");
 	if (next == mode || next == "wired_only") return;
@@ -4053,19 +4071,41 @@ backhaul_selfcheck = function(mode, ver, role, tries) {
 	bh.mode = "auto";
 	bh.active_mode = next;
 	bh.config_ver = (bh.config_ver ?? 0) + 1;
-	apply_backhaul_local(bh, "cap");
+	apply_backhaul_local(bh, role);
 	push_event("backhaul_apply", "",
 		sprintf("fallback %s -> %s", mode, next));
-	for (let mn, p in state.peers)
-		if (p.authed) push_backhaul_to(mn);
+	if (role == "cap")
+		for (let mn, p in state.peers)
+			if (p.authed) push_backhaul_to(mn);
 };
 
 // SAP 侧：有线/无线回程互斥。网线在位时 STA 保持 disabled，拔线后自动启用；
 // 重新插回网线则暂停 STA，避免二层环路。
 function backhaul_tick() {
-	if (state.cfg.role != "sap") return;
 	let bh = current_backhaul_cfg();
 	if (!bh.enabled) return;
+	if (state.cfg.role == "cap") {
+		// 成员 AP 全部离线或都走有线时，CAP 的无线回程可能已经失效
+		// （例如成员拔线后无线方式起不来）。定期强制自检，让两端按
+		// 同一优先顺序一起降到下一个候选。
+		let m = bh.active_mode;
+		if (m == "" || m == "wired_only") return;
+		let wireless_peer = false, recently_lost = false;
+		for (let mn, p in state.peers) {
+			if (p.authed) {
+				if ((p.info?.uplink?.type ?? "") != "wired") wireless_peer = true;
+			} else if (p.last_seen && time() - p.last_seen < 300) {
+				// 刚掉线的成员：可能是拔线后无线回程没起来，需要验证
+				recently_lost = true;
+			}
+		}
+		if (wireless_peer || !recently_lost) return;
+		if (state.backhaul_check_ts && time() - state.backhaul_check_ts < 90) return;
+		state.backhaul_check_ts = time();
+		backhaul_selfcheck(m, bh.config_ver, "cap", 0, true);
+		return;
+	}
+	if (state.cfg.role != "sap") return;
 	let cur = uci.cursor();
 	cur.load("wireless");
 	if (cur.get("wireless", BACKHAUL_SECTION) == null) return;
@@ -4077,7 +4117,19 @@ function backhaul_tick() {
 		want == "1" ? "wired uplink detected, wireless STA paused"
 		            : "cable removed, wireless backhaul enabled");
 	uloop.process("/sbin/wifi", [ "reload" ], null,
-		function(res) { log("backhaul switch rc=" + res); });
+		function(res) {
+			log("backhaul switch rc=" + res);
+			// 拔线后开始真正使用无线回程，此时才做自检；失败则本地降级
+			if (want == "0") {
+				let b = current_backhaul_cfg();
+				let m = b.active_mode != "" ? b.active_mode
+				          : (b.mode != "auto" ? b.mode : "");
+				if (m != "" && m != "wired_only")
+					uloop.timer(6000, function() {
+						backhaul_selfcheck(m, b.config_ver, "sap", 0);
+					});
+			}
+		});
 }
 
 // --------------------------------------------------------------- prechecks
