@@ -83,19 +83,22 @@ download_sdk() {
 
     mkdir -p "$WORK_DIR"
     local archive="$WORK_DIR/openwrt-sdk-$OPENWRT_VERSION-$TARGET_SLUG.tar.$SDK_EXT"
+    local part="$archive.part"
     if [ ! -s "$archive" ]; then
         log "下载 SDK: $SDK_URL"
+        rm -f "$part"
         if ! curl -fL --retry 3 --retry-delay 5 --retry-all-errors \
             --connect-timeout 30 --max-time 3600 \
             --speed-limit 1024 --speed-time 60 \
-            -o "$archive" "$SDK_URL"; then
+            -o "$part" "$SDK_URL"; then
             warn "官方源下载失败，改用清华镜像"
-            rm -f "$archive"
+            rm -f "$part"
             curl -fL --retry 3 --retry-delay 5 --retry-all-errors \
                 --connect-timeout 30 --max-time 3600 \
                 --speed-limit 1024 --speed-time 60 \
-                -o "$archive" "$MIRROR_URL"
+                -o "$part" "$MIRROR_URL"
         fi
+        mv -f "$part" "$archive"
     else
         log "复用已下载 SDK: $archive"
     fi
