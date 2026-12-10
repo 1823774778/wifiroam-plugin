@@ -412,6 +412,8 @@ const APP_DOH_V6 = [ "2001:4860:4860::8888", "2001:4860:4860::8844",
 const APPCTL_TABLE = "wifiroam";
 const APPCTL_NFT_FILE = "/tmp/wifiroam-appctl.nft";
 const APPSTATS_PATH = ALIAS_DIR + "/appstats.json";
+// v1 只统计上行流量；v2 起改为上下行双向，旧流量数据不可比，加载时清空
+const APPSTATS_VER = 2;
 const APPCTL_SCHEMA_PATH = ALIAS_DIR + "/nft_schema";
 const APPSTATS_FLUSH = 15;   // s：统计落盘的最小间隔（重启最多丢这一轮）
 
@@ -1124,8 +1126,9 @@ function appctl_nft_base() {
 }
 
 // 重建规则：集合与元素保留（dnsmasq 填好的 IP 不会被清空），仅刷新 chain。
-// 每条 (终端, 应用) 规则都带 counter 用于时长统计；禁止的额外 drop。
-// IPv4 与 IPv6 各一条，comment 相同，采样时按 key 累加。
+// 每条 (终端, 应用) 规则都带 counter 用于时长/流量统计；禁止的额外 drop。
+// 上、下行各一条（saddr/daddr），IPv4 与 IPv6 再各一条，comment 相同，
+// 采样时按 key 累加，得到双向真实流量。
 function appctl_apply_rules() {
 	appctl_nft_base();
 	let devs = appctl_read_devices();
@@ -1140,19 +1143,30 @@ function appctl_apply_rules() {
 		// 后面的规则不再执行，否则被管控终端的应用时长会几乎归零。
 		for (let a in active) {
 			let blocked = d != null && index(d.block, a.id) >= 0;
+			let verdict = blocked ? " drop" : "";
 			for (let fam in [ "v4", "v6" ]) {
+				let af = (fam == "v4") ? "ip" : "ip6";
+				let sn = appctl_setname(a.id, fam);
+				let vd = blocked ? "block" : "allow";
+				let cm_up = sprintf("wr:%s:%s:up:%s", mn, a.id, vd);
+				let cm_down = sprintf("wr:%s:%s:down:%s", mn, a.id, vd);
+				// 上行：终端 -> 应用服务器；下行：应用服务器 -> 终端。
+				// 只统计上传会让视频类应用少算一个数量级，必须双向计数。
 				script += sprintf(
-					"add rule inet %s forward ether saddr %s %s daddr @%s counter%s comment \"wr:%s:%s:%s\"\n",
-					APPCTL_TABLE, maccolon(mn), (fam == "v4") ? "ip" : "ip6",
-					appctl_setname(a.id, fam), blocked ? " drop" : "",
-					mn, a.id, blocked ? "block" : "allow");
+					"add rule inet %s forward ether saddr %s %s daddr @%s counter%s comment \"%s\"\n" +
+					"add rule inet %s forward ether daddr %s %s saddr @%s counter%s comment \"%s\"\n",
+					APPCTL_TABLE, maccolon(mn), af, sn, verdict, cm_up,
+					APPCTL_TABLE, maccolon(mn), af, sn, verdict, cm_down);
 			}
 		}
-		// 本终端总流量（不受 daddr 限制），用于反推「未识别应用」的用量：
-		// 允许类规则没有 verdict，包会继续走到这条，所以 total 含已识别部分。
+		// 本终端总流量（不受地址集合限制），用于反推「未识别应用」的用量：
+		// 允许类规则没有 verdict，包会继续走到这里，所以 total 含已识别部分。
 		// 被 drop 的禁止流量不会到这里，符合「禁止不计入使用」的预期。
+		// 上下行都计入，界面展示的才是真实总流量。
 		script += sprintf(
-			"add rule inet %s forward ether saddr %s counter comment \"wr:%s:*:total\"\n",
+			"add rule inet %s forward ether saddr %s counter comment \"wr:%s:*:up:total\"\n" +
+			"add rule inet %s forward ether daddr %s counter comment \"wr:%s:*:down:total\"\n",
+			APPCTL_TABLE, maccolon(mn), mn,
 			APPCTL_TABLE, maccolon(mn), mn);
 		// 严格模式：对存在被禁应用的终端，在 DPI 队列之前丢弃可绕过识别的通道
 		// （QUIC / 外部 DNS / 静态 DoH），必须排在 ct mark accept 快速路径之前
@@ -1568,8 +1582,14 @@ function appctl_sample() {
 		let r = item.rule;
 		if (!r) continue;
 		let p = split(r.comment ?? "", ":");
-		if (length(p) != 4 || p[0] != "wr") continue;
-		let mn = p[1], app = p[2], verdict = p[3];
+		if (p[0] != "wr") continue;
+		// 新格式 wr:<mac>:<app>:<up|down>:<verdict>；兼容旧版 4 段规则（仅上行）
+		let mn, app, dir, verdict;
+		if (length(p) == 5) {
+			mn = p[1]; app = p[2]; dir = p[3]; verdict = p[4];
+		} else if (length(p) == 4) {
+			mn = p[1]; app = p[2]; dir = "up"; verdict = p[3];
+		} else continue;
 		let pk = 0, by = 0;
 		for (let e in r.expr)
 			if (e.counter) {
@@ -1577,15 +1597,20 @@ function appctl_sample() {
 				by = int(e.counter.bytes ?? 0);
 				break;
 			}
-		// v4/v6 两条规则 comment 相同，必须累加；直接赋值会让后者覆盖前者
+		// v4/v6、上行/下行规则的 comment 相同（方向段除外），按 key 累加；
+		// 直接赋值会让后一条覆盖前一条
 		let key = mn + "|" + app;
 		let f = fresh[key];
 		if (!f) {
-			f = { pk: 0, by: 0, block: false };
+			f = { pk: 0, by: 0, up_pk: 0, up_by: 0, block: false };
 			fresh[key] = f;
 		}
 		f.pk += pk;
 		f.by += by;
+		if (dir == "up") {
+			f.up_pk += pk;
+			f.up_by += by;
+		}
 		if (verdict == "block") f.block = true;
 		owner[key] = [ mn, app ];
 	}
@@ -1594,9 +1619,13 @@ function appctl_sample() {
 		let prev = snap[key];
 		// 计数被清零（规则重建 / 服务重启）时跳过本轮，避免把归零当增量
 		if (!prev || t.pk < prev.pk) continue;
-		let dpk = t.pk - prev.pk;
 		let dby = t.by - (prev.by ?? 0);
 		if (dby < 0) dby = 0;
+		// 使用时长只按上行判断：后台下载不应把锁屏/待机中的 App 记为在用
+		let dupk = t.up_pk - (prev.up_pk ?? 0);
+		let duby = t.up_by - (prev.up_by ?? 0);
+		if (dupk < 0) dupk = 0;
+		if (duby < 0) duby = 0;
 		let mn = owner[key][0], app = owner[key][1];
 		// 被禁止的流量是「拦截尝试」，既不算流量也不算使用时长
 		if (t.block) continue;
@@ -1610,9 +1639,9 @@ function appctl_sample() {
 		// 一个窗口内通常只有零星小包）不再被误判为使用
 		let active;
 		if (appctl_enhanced())
-			active = (dpk >= APP_ACT_ENH_PK && dby >= APP_ACT_ENH_BYTES);
+			active = (dupk >= APP_ACT_ENH_PK && duby >= APP_ACT_ENH_BYTES);
 		else
-			active = (dpk >= APP_ACT_MIN_PK || dby >= APP_ACT_MIN_BYTES);
+			active = (dupk >= APP_ACT_MIN_PK || duby >= APP_ACT_MIN_BYTES);
 		if (active)
 			appctl_add_time(mn, app, dt, now);
 	}
@@ -1629,6 +1658,18 @@ function appstats_load() {
 			state.appctl.day = d.day ?? "";
 			state.appctl.online = d.online ?? {};
 			state.appctl.ndata = d.ndata ?? {};
+			// 旧版只累计上行，数字偏小；升级后保留使用时长/在线数据，
+			// 清空流量桶，避免新旧口径混在一起继续显示“假流量”。
+			if (int(d.ver ?? 1) < APPSTATS_VER) {
+				for (let mn, apps in state.appctl.stats)
+					for (let app, v in apps) {
+						delete v.btoday;
+						delete v.btotal;
+						delete v.bdays;
+					}
+				state.appctl.ndata = {};
+				state._appstat_dirty = true;
+			}
 		}
 	} catch (e) { /* first boot */ }
 }
@@ -1636,7 +1677,7 @@ function appstats_load() {
 function appstats_save() {
 	fs.mkdir(ALIAS_DIR);
 	fs.writefile(APPSTATS_PATH, sprintf("%.J", {
-		ver: 1, day: state.appctl.day, stats: state.appctl.stats,
+		ver: APPSTATS_VER, day: state.appctl.day, stats: state.appctl.stats,
 		online: state.appctl.online, ndata: state.appctl.ndata,
 	}));
 	state._appstat_dirty = false;
