@@ -2331,7 +2331,7 @@ input.wr-switch-input:checked {
     overflow: auto;
     padding: 0 0.65em;
 }
-@media (max-width: 980px) {
+@media (max-width: 860px) {
     .wr-apps-dashboard {
         grid-template-columns: minmax(0, 1fr);
     }
