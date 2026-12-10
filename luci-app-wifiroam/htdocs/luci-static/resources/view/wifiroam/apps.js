@@ -9,7 +9,7 @@
 var SVGNS = 'http://www.w3.org/2000/svg';
 // 与 common.js 的 CSS_VER 保持一致：页面自己带版本号，避免 common.js
 // 被浏览器缓存时仍引用旧样式（新布局会退化成整列堆叠）。
-var APP_CSS_VER = '20261210e';
+var APP_CSS_VER = '20261210f';
 function svgNode(tag, attrs) {
     var n = document.createElementNS(SVGNS, tag);
     Object.keys(attrs || {}).forEach(function (k) {
@@ -377,6 +377,7 @@ return view.extend({
     topApps: function () {
         var agg = {};
         var self = this;
+        var now = Math.floor(Date.now() / 1000);
         this.deviceList().forEach(function (mac) {
             self.deviceApps(mac).forEach(function (a) {
                 var o = (agg[a.id] = agg[a.id] || {
@@ -385,9 +386,11 @@ return view.extend({
                     cat: a.cat,
                     dur: 0,
                     bytes: 0,
+                    last: 0,
                 });
                 o.dur += a.dur;
                 o.bytes += a.bytes;
+                if ((a.last || 0) > o.last) o.last = a.last || 0;
             });
         });
         var out = Object.keys(agg).map(function (k) {
@@ -406,9 +409,16 @@ return view.extend({
             if (self.category && a.cat !== self.category) return false;
             return metric === 'time' ? a.dur > 0 : a.bytes > 0;
         });
+        out.forEach(function (a) {
+            a.live = !!(a.last && now - a.last <= 90);
+        });
+        // 正在使用的应用置顶，其余仍按当前指标排序
         out.sort(function (a, b) {
-            return (metric === 'time' ? b.dur - a.dur : b.bytes - a.bytes) ||
-                a.name.localeCompare(b.name);
+            return (
+                (b.live ? 1 : 0) - (a.live ? 1 : 0) ||
+                (metric === 'time' ? b.dur - a.dur : b.bytes - a.bytes) ||
+                a.name.localeCompare(b.name)
+            );
         });
         return out.slice(0, 8);
     },
@@ -760,9 +770,11 @@ return view.extend({
         var rows = apps.map(function (a, idx) {
             var value = self.metric === 'time' ? a.dur : a.bytes;
             var text = self.metric === 'time' ? wr.fmtDur(a.dur) : wr.fmtBytes(a.bytes);
+            var cell = ai.appCell(a.id, a.name, false);
+            if (a.live) cell.appendChild(E('span', { class: 'wr-apps-live-tag' }, _('In use')));
             return E('div', { class: 'wr-apps-rank-row' }, [
                 E('span', { class: 'wr-apps-rank-n' }, '' + (idx + 1)),
-                ai.appCell(a.id, a.name, false),
+                cell,
                 E('div', { class: 'wr-apps-rank-bar' }, [
                     E('div', {
                         class: 'wr-apps-rank-fill',
@@ -845,8 +857,10 @@ return view.extend({
             );
             ctl.value = a.blocked ? 'block' : 'allow';
         }
+        var cell = ai.appCell(a.id, a.name, false);
+        if (live) cell.appendChild(E('span', { class: 'wr-apps-live-tag' }, _('In use')));
         return E('div', { class: 'wr-apps-app-row' + (a.blocked ? ' wr-apps-blocked' : '') }, [
-            ai.appCell(a.id, a.name, live),
+            cell,
             E('span', { class: 'wr-apps-tag' }, this.catName(meta.cat)),
             E('span', { class: 'wr-app-dur' }, wr.fmtDur(a.dur)),
             E('span', { class: 'wr-app-dur' }, wr.fmtBytes(a.bytes)),
@@ -911,7 +925,7 @@ return view.extend({
                     E(
                         'span',
                         { class: 'wr-apps-tile-dev' },
-                        cur ? name : _('No app activity'),
+                        cur ? _('In use') + ' · ' + name : _('No app activity'),
                     ),
                 ]),
                 t.blocked
@@ -1155,6 +1169,13 @@ return view.extend({
                 return false;
             return true;
         });
+        // 正在使用的应用置顶，其余保持应用库顺序
+        var now = Math.floor(Date.now() / 1000);
+        filtered.sort(function (a, b) {
+            var la = a.last && now - a.last <= 90 ? 1 : 0;
+            var lb = b.last && now - b.last <= 90 ? 1 : 0;
+            return lb - la;
+        });
         var rows = filtered.map(function (a) {
             return self.appRow(mac, a);
         });
@@ -1170,6 +1191,7 @@ return view.extend({
                     ? E('span', { class: 'wr-apps-modal-cur' }, [
                           ai.appIcon(cur.id, cur.name),
                           E('span', {}, cur.name),
+                          E('span', { class: 'wr-apps-live-tag' }, _('In use')),
                       ])
                     : null,
                 E('span', { class: 'wr-apps-modal-spacer' }),

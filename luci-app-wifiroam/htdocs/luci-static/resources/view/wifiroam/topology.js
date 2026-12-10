@@ -2750,8 +2750,12 @@ return view.extend({
                     applyIcon(kind);
                 }
             });
+            // 图标选择面板默认收起，点击设备图标才展开
+            var iconPanel = E('div', { class: 'wr-dev-icon-panel', style: 'display:none' });
             var pickerWrap = this.renderIconPicker(deviceKind(n), function (kind) {
                 applyIcon(kind);
+                // 选好即收起面板，回到紧凑的设备信息布局
+                iconPanel.style.display = 'none';
                 wr.call('set_alias', {
                     mac: clientKey(n),
                     name: n.custom_name || '',
@@ -2773,15 +2777,27 @@ return view.extend({
                     });
             });
             picker = pickerWrap;
-            var iconSection = E('div', { class: 'wr-dev-icons' }, [
-                E('div', { class: 'wr-dev-section-title' }, _('Device icon')),
-                pickerWrap.el,
+            iconPanel.appendChild(pickerWrap.el);
+            iconPanel.appendChild(
                 E(
                     'div',
                     { class: 'wr-hint' },
                     _('Renaming the device automatically picks a matching icon.'),
                 ),
-            ]);
+            );
+            var iconBtn = E(
+                'button',
+                {
+                    type: 'button',
+                    class: 'wr-dev-icon-btn',
+                    title: _('Device icon'),
+                    click: function () {
+                        iconPanel.style.display =
+                            iconPanel.style.display === 'none' ? 'block' : 'none';
+                    },
+                },
+                [iconSvg, E('span', { class: 'wr-dev-icon-caret' })],
+            );
             var nameEditRow = E('div', { class: 'wr-dev-nameedit', style: 'display:none' }, [
                 nameInput,
                 E(
@@ -2886,8 +2902,14 @@ return view.extend({
                 infoLines.push(E('div', {}, _('Device grouping') + ': ' + _('Manually separated')));
             body = E('div', { class: 'wr-dev' }, [
                 E('div', { class: 'wr-dev-head' }, [
-                    iconSvg,
-                    E('div', { class: 'wr-dev-title' }, n.name || n.mac),
+                    E('div', { class: 'wr-dev-head-main' }, [
+                        E('div', { class: 'wr-dev-title' }, n.name || n.mac),
+                        // 设备图标放在名称下方，点击后才展开图标选项
+                        E('div', { class: 'wr-dev-icon-line' }, [
+                            iconBtn,
+                            E('span', { class: 'wr-hint' }, _('Click to change icon')),
+                        ]),
+                    ]),
                     E(
                         'a',
                         {
@@ -2900,9 +2922,9 @@ return view.extend({
                         _('Edit name'),
                     ),
                 ]),
+                iconPanel,
                 E('div', { class: 'wr-dev-info' }, infoLines),
                 nameEditRow,
-                iconSection,
                 this.recentActionsBlock(n),
             ]);
             btns = [

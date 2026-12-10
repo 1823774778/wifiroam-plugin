@@ -291,10 +291,53 @@
     gap: 0.5em;
     align-items: center;
 }
-.wr-dev-icons {
-    border-top: 1px solid var(--wr-border);
-    margin-top: 0.9em;
-    padding-top: 0.8em;
+.wr-dev .wr-dev-head {
+    align-items: flex-start;
+}
+.wr-dev-head-main {
+    display: flex;
+    flex-direction: column;
+    gap: 0.35em;
+    min-width: 0;
+}
+.wr-dev-icon-line {
+    align-items: center;
+    display: flex;
+    gap: 0.55em;
+}
+.wr-dev-icon-btn {
+    align-items: center;
+    background: var(--wr-bg-soft);
+    border: 1px solid var(--wr-border);
+    border-radius: 10px;
+    cursor: pointer;
+    display: inline-flex;
+    flex: none;
+    height: 44px;
+    justify-content: center;
+    padding: 0;
+    position: relative;
+    width: 54px;
+}
+.wr-dev-icon-btn:hover {
+    border-color: var(--wr-primary);
+}
+.wr-dev-icon-caret {
+    border-left: 4px solid transparent;
+    border-right: 4px solid transparent;
+    border-top: 5px solid var(--wr-muted);
+    bottom: 6px;
+    height: 0;
+    position: absolute;
+    right: 7px;
+    width: 0;
+}
+.wr-dev-icon-panel {
+    background: var(--wr-bg);
+    border: 1px solid var(--wr-border);
+    border-radius: 10px;
+    margin-top: 0.7em;
+    padding: 0.7em;
 }
 .wr-dev-section-title {
     color: var(--wr-text-strong);
@@ -531,6 +574,14 @@ input.wr-switch-input:disabled {
     border-radius: 4px;
     object-fit: contain;
     flex: none;
+}
+.wr-app-ico-fallback {
+    align-items: center;
+    color: #fff;
+    display: inline-flex;
+    font-weight: 700;
+    justify-content: center;
+    line-height: 1;
 }
 .wr-app-name {
     line-height: 1.35;
@@ -1988,6 +2039,17 @@ input.wr-switch-input:checked {
     font-size: 0.78em;
     white-space: nowrap;
 }
+.wr-apps-live-tag {
+    background: rgba(7, 193, 96, 0.12);
+    border: 1px solid rgba(7, 193, 96, 0.38);
+    border-radius: 999px;
+    color: var(--wr-success);
+    flex: none;
+    font-size: 0.68em;
+    line-height: 1.55;
+    padding: 0 0.45em;
+    white-space: nowrap;
+}
 .wr-apps-device-cur {
     align-items: center;
     color: var(--wr-text);
@@ -2045,10 +2107,14 @@ input.wr-switch-input:checked {
 /* ---- App statistics dashboard redesign ---- */
 .wr-apps-head {
     align-items: center;
+    background: var(--wr-bg);
+    border: 1px solid var(--wr-border);
+    border-radius: 10px;
     display: flex;
     flex-wrap: wrap;
     gap: 0.6em 1em;
     justify-content: space-between;
+    padding: 0.5em 0.65em;
 }
 .wr-apps-page .wr-tabs {
     background: var(--wr-bg-soft);
@@ -2074,6 +2140,13 @@ input.wr-switch-input:checked {
     align-items: center;
     display: flex;
     gap: 0.7em;
+}
+.wr-apps-head-right .wr-hint {
+    font-size: 12px;
+}
+.wr-apps-refresh {
+    font-size: 12.5px;
+    padding: 0.28em 0.8em;
 }
 .wr-apps-dashboard {
     align-items: start;

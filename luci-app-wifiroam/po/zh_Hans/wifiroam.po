@@ -1628,3 +1628,6 @@ msgstr "%d 次"
 
 msgid "No recent actions"
 msgstr "暂无最近动作"
+
+msgid "Click to change icon"
+msgstr "点击图标更换"

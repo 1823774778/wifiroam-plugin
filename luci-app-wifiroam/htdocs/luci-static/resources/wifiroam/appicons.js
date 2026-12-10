@@ -102,6 +102,17 @@ var APP_NAME_ICONS = {
     '原神': 'mihoyo',
     '酷狗': 'kugou',
 };
+// 没有品牌图标的 App 用首字色块兜底，避免列表出现“无图标”的空白
+var FALLBACK_COLORS = [
+    '#1e88e5', '#43a047', '#ef6c00', '#8e24aa', '#00897b',
+    '#d81b60', '#5e35b1', '#546e7a', '#c62828', '#0277bd',
+];
+function fallbackColor(seed) {
+    var s = String(seed || '?');
+    var h = 0;
+    for (var i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0;
+    return FALLBACK_COLORS[h % FALLBACK_COLORS.length];
+}
 function appIcon(id, name, size) {
     var file = APP_ICONS[id];
     if (!file && name) {
@@ -111,8 +122,23 @@ function appIcon(id, name, size) {
                 break;
             }
     }
-    if (!file) return null;
     var px = size || 18;
+    if (!file) {
+        var label = String(name || id || '?').trim().charAt(0).toUpperCase() || '?';
+        return E(
+            'span',
+            {
+                class: 'wr-app-ico wr-app-ico-fallback',
+                'aria-hidden': 'true',
+                style:
+                    'width:' + px + 'px;height:' + px + 'px;border-radius:' +
+                    (px >= 22 ? 6 : 4) + 'px;flex:0 0 ' + px + 'px;' +
+                    'background:' + fallbackColor(name || id) + ';' +
+                    'font-size:' + Math.round(px * 0.52) + 'px',
+            },
+            label,
+        );
+    }
     return E('img', {
         class: 'wr-app-ico',
         src: L.resource('wifiroam/apps/' + file + '.png'),
