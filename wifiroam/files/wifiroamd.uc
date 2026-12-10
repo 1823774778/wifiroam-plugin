@@ -473,6 +473,12 @@ function cmd_output(cmd) {
 	return out ?? "";
 }
 
+// 后台重启 dnsmasq：配置写入 UCI 后不必让 ubus 调用等 1-3 秒。
+// 子 shell 的 stdout/stderr 必须重定向，否则会占住 cmd_output 的管道。
+function dnsmasq_restart_async() {
+	cmd_output("( sleep 1; /etc/init.d/dnsmasq restart >/dev/null 2>&1 ) &");
+}
+
 function push_event(type, mac, info, name) {
 	push(state.events, { ts: time(), type, mac: mac ?? "", name: name ?? "", info: info ?? "" });
 	if (length(state.events) > MAX_EVENTS)
@@ -972,44 +978,87 @@ function appctl_timeout() {
 // 宽松 12h），不一致时执行一次：nft 表跨进程重启保留，旧规则仍引用集合
 // 会导致 delete 失败，所以先清空规则链再删集合，由 appctl_nft_base 按新
 // 结构重建，元素随预热解析重新填回。
+// 读取现有 nft 表结构（集合/链名）。逐个 add/delete set 会为每个应用
+// fork 两个 nft 进程，128 个应用就是 256 次进程启动，启用时要转圈十几秒；
+// 先查一次结构，再把缺失/多余的集合合并成一个 nft -f 脚本执行。
+function nft_table_state() {
+	let st = { exists: false, sets: {}, chains: {} };
+	let out = cmd_output(sprintf("nft -j list table inet %s 2>/dev/null", APPCTL_TABLE));
+	if (out == "") return st;
+	let data;
+	try { data = json(out); } catch (e) { return st; }
+	if (type(data) != "object" || type(data.nftables) != "array") return st;
+	st.exists = true;
+	for (let item in data.nftables) {
+		if (item.set?.name != null) st.sets[item.set.name] = true;
+		if (item.chain?.name != null) st.chains[item.chain.name] = true;
+	}
+	return st;
+}
+
 function appctl_nft_schema() {
 	if (fs.readfile(APPCTL_SCHEMA_PATH) == appctl_timeout()) return false;
-	cmd_output(sprintf("nft flush chain inet %s forward 2>/dev/null", APPCTL_TABLE));
+	let st = nft_table_state();
+	let script = "";
+	if (st.chains.forward)
+		script += sprintf("flush chain inet %s forward\n", APPCTL_TABLE);
 	for (let a in appctl_active_apps())
-		for (let fam in [ "v4", "v6" ])
-			cmd_output(sprintf("nft delete set inet %s %s 2>/dev/null",
-			                   APPCTL_TABLE, appctl_setname(a.id, fam)));
+		for (let fam in [ "v4", "v6" ]) {
+			let name = appctl_setname(a.id, fam);
+			if (st.sets[name])
+				script += sprintf("delete set inet %s %s\n", APPCTL_TABLE, name);
+		}
+	if (script != "") {
+		fs.writefile(APPCTL_NFT_FILE, script);
+		cmd_output(sprintf("nft -f %s 2>/dev/null", APPCTL_NFT_FILE));
+		fs.unlink(APPCTL_NFT_FILE);
+	}
 	fs.mkdir(ALIAS_DIR);
 	fs.writefile(APPCTL_SCHEMA_PATH, appctl_timeout());
 	// 集合被重建，dnsmasq 缓存的句柄可能失效，需要重启后重新绑定
 	return true;
 }
 
-// 幂等创建表 / 集合 / 转发链。已存在时 nft 报错被丢弃，不影响后续。
+// 幂等创建表 / 集合 / 转发链。先查结构，只把缺失项合并成一个 nft -f，
+// 避免启用时启动数百个 nft 进程导致页面长时间转圈。
 // 集合带默认 timeout：dnsmasq 写元素时不带显式超时，内核会按集合默认值计时，
 // 超时内无新解析即自动过期，避免旧 IP 被复用后长期误归属。
 // 精准模式 30m / 宽松模式 12h（appctl_timeout）。
 function appctl_nft_base() {
-	cmd_output(sprintf("nft add table inet %s 2>/dev/null", APPCTL_TABLE));
-	for (let a in appctl_active_apps()) {
-		cmd_output(sprintf(
-			"nft add set inet %s %s '{ type ipv4_addr; flags interval; timeout %s; }' 2>/dev/null",
-			APPCTL_TABLE, appctl_setname(a.id, "v4"), appctl_timeout()));
-		// IPv6 必须单独建集合：iptables 时代的 ip daddr 规则完全匹配不到 v6 流量，
-		// 实测手机 8 秒内 211 个 v6 包 vs 6 个 v4 包，缺 v6 等于完全不生效
-		cmd_output(sprintf(
-			"nft add set inet %s %s '{ type ipv6_addr; flags interval; timeout %s; }' 2>/dev/null",
-			APPCTL_TABLE, appctl_setname(a.id, "v6"), appctl_timeout()));
-	}
-	cmd_output(sprintf(
-		"nft add chain inet %s forward '{ type filter hook forward priority -10; policy accept; }' 2>/dev/null",
-		APPCTL_TABLE));
+	let st = nft_table_state();
+	let script = "";
+	if (!st.exists)
+		script += sprintf("add table inet %s\n", APPCTL_TABLE);
+	if (!st.chains.forward)
+		script += sprintf(
+			"add chain inet %s forward '{ type filter hook forward priority -10; policy accept; }'\n",
+			APPCTL_TABLE);
 	// NFQUEUE 返回 accept 会终止当前链，queue 之后的规则不再执行。
 	// 因此把 packet mark -> ct mark 的复制放到 -5（晚于 -10、早于防火墙 filter）
 	// 的独立链，队列放行的包重入后才会走到这里。
-	cmd_output(sprintf(
-		"nft add chain inet %s fwpost '{ type filter hook forward priority -5; policy accept; }' 2>/dev/null",
-		APPCTL_TABLE));
+	if (!st.chains.fwpost)
+		script += sprintf(
+			"add chain inet %s fwpost '{ type filter hook forward priority -5; policy accept; }'\n",
+			APPCTL_TABLE);
+	for (let a in appctl_active_apps()) {
+		let v4 = appctl_setname(a.id, "v4");
+		let v6 = appctl_setname(a.id, "v6");
+		if (!st.sets[v4])
+			script += sprintf(
+				"add set inet %s %s '{ type ipv4_addr; flags interval; timeout %s; }'\n",
+				APPCTL_TABLE, v4, appctl_timeout());
+		// IPv6 必须单独建集合：iptables 时代的 ip daddr 规则完全匹配不到 v6 流量，
+		// 实测手机 8 秒内 211 个 v6 包 vs 6 个 v4 包，缺 v6 等于完全不生效
+		if (!st.sets[v6])
+			script += sprintf(
+				"add set inet %s %s '{ type ipv6_addr; flags interval; timeout %s; }'\n",
+				APPCTL_TABLE, v6, appctl_timeout());
+	}
+	if (script != "") {
+		fs.writefile(APPCTL_NFT_FILE, script);
+		cmd_output(sprintf("nft -f %s 2>/dev/null", APPCTL_NFT_FILE));
+		fs.unlink(APPCTL_NFT_FILE);
+	}
 }
 
 // 重建规则：集合与元素保留（dnsmasq 填好的 IP 不会被清空），仅刷新 chain。
@@ -1117,14 +1166,14 @@ function appctl_hw_suspend(on) {
 			cur2.set("wifiroam", "appctl", "appctl");
 		cur2.set("wifiroam", "appctl", "hw_suspended", "1");
 		cur2.commit("wifiroam");
-		cmd_output("/etc/init.d/firewall reload >/dev/null 2>&1");
+		cmd_output("( /etc/init.d/firewall reload >/dev/null 2>&1 ) &");
 	} else {
 		if (!marked) return;            // 不是我们挂起的：别动用户设置
 		cur.set("firewall", "@defaults[0]", "flow_offloading_hw", "1");
 		cur.commit("firewall");
 		cur2.delete("wifiroam", "appctl", "hw_suspended");
 		cur2.commit("wifiroam");
-		cmd_output("/etc/init.d/firewall reload >/dev/null 2>&1");
+		cmd_output("( /etc/init.d/firewall reload >/dev/null 2>&1 ) &");
 	}
 }
 
@@ -1246,7 +1295,9 @@ appctl_dpi_daemon = function(action) {
 		cmd_output(sprintf("kill -HUP %s 2>/dev/null", pid));
 		return;
 	}
-	cmd_output(sprintf("%s & echo $! > %s", DPI_DAEMON, DPI_PIDFILE));
+	// 必须重定向子进程的 stdout/stderr：否则它会继承 cmd_output 的管道，
+	// read("all") 永远等不到 EOF，启用应用管控的 ubus 调用会一直挂起。
+	cmd_output(sprintf("%s >/dev/null 2>&1 & echo $! > %s", DPI_DAEMON, DPI_PIDFILE));
 };
 
 /* DNS 出口锁定：只要应用识别开启，就把客户端侧的 53 重定向到本机
@@ -1490,7 +1541,8 @@ function appctl_warm_burst() {
 	body += "wait\n";
 	let script = "/tmp/wifiroam-warm.sh";
 	fs.writefile(script, body);
-	cmd_output(sprintf("chmod +x %s; %s >/dev/null 2>&1 &", script, script));
+	// 延迟 3 秒，等后台 dnsmasq 重启完成后再解析，否则集合还没绑定
+	cmd_output(sprintf("chmod +x %s; ( sleep 3; %s >/dev/null 2>&1 ) &", script, script));
 }
 
 function appctl_warm_step() {
@@ -1536,7 +1588,7 @@ function appctl_load() {
 			appctl_table_remove();
 			appctl_hw_suspend(false);
 			if (appctl_dnsmasq_sync(false))
-				cmd_output("/etc/init.d/dnsmasq restart >/dev/null 2>&1");
+				dnsmasq_restart_async();
 		}
 		return;
 	}
@@ -1548,7 +1600,7 @@ function appctl_load() {
 	// 升级后新增了 v6 集合，需把 dnsmasq 的 ipset 段补齐（内容一致时不会重启）；
 	// 集合结构刚被重建时也必须重启，让 dnsmasq 重新绑定新集合
 	if (schema_changed || appctl_dnsmasq_sync(true))
-		cmd_output("/etc/init.d/dnsmasq restart >/dev/null 2>&1");
+		dnsmasq_restart_async();
 	appctl_warm_burst();
 }
 
@@ -6120,11 +6172,15 @@ let api_obj = {
 		},
 	},
 	appctl_status: {
-		args: { ubus_rpc_session: "" },
+		// apps=false 供 15 秒轮询使用：应用库（2000+ 条）只在首次加载时传，
+		// 避免每次轮询都序列化上百 KB 导致页面刷新很慢。
+		args: { ubus_rpc_session: "", apps: true },
 		call: function(req) {
 			let apps = [];
-			for (let a in APP_DEFS)
-				push(apps, { id: a.id, name: a.name, cat: a.cat ?? "" });
+			if (req.args.apps != false) {
+				for (let a in APP_DEFS)
+					push(apps, { id: a.id, name: a.name, cat: a.cat ?? "" });
+			}
 
 			let devices = {};
 			for (let mn, d in state.appctl.devices)
@@ -6355,7 +6411,7 @@ let api_obj = {
 			}
 			// dnsmasq 需要重读 nftset 配置才生效，约 1s DNS 瞬断
 			if (dirty)
-				cmd_output("/etc/init.d/dnsmasq restart >/dev/null 2>&1");
+				dnsmasq_restart_async();
 			if (on)
 				appctl_warm_burst();
 			return { ok: true, enabled: on, enhanced: enh, strict,
@@ -6396,7 +6452,7 @@ let api_obj = {
 			appctl_apply_rules();
 			appctl_dpi_daemon("reload");
 			if (dirty)
-				cmd_output("/etc/init.d/dnsmasq restart >/dev/null 2>&1");
+				dnsmasq_restart_async();
 			return { ok: true, mac: mn, app: a.app, action: a.action, block: blocks };
 		},
 	},
@@ -6445,7 +6501,7 @@ let api_obj = {
 				appctl_dpi_daemon("reload");
 			}
 			if (appctl_dnsmasq_sync(state.appctl.enabled))
-				cmd_output("/etc/init.d/dnsmasq restart >/dev/null 2>&1");
+				dnsmasq_restart_async();
 			if (state.appctl.enabled)
 				appctl_warm_burst();
 			return { ok: true, apps: length(APP_DEFS), cats: length(APP_CATS),
@@ -6601,7 +6657,7 @@ apply_role_change = function() {
 		appctl_table_remove();
 		appctl_hw_suspend(false);
 		if (dirty)
-			cmd_output("/etc/init.d/dnsmasq restart >/dev/null 2>&1");
+			dnsmasq_restart_async();
 	}
 	reconfigure();
 	pair_firewall_sync();

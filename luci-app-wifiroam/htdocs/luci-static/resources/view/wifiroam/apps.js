@@ -50,9 +50,10 @@ return view.extend({
     _searchEl: null,
     _focusSearch: false,
 
-    load: function () {
+    load: function (withApps) {
         return Promise.all([
-            safeCall('appctl_status'),
+            // 轮询时不再重复传输 2000+ 条应用库，首次渲染才需要
+            safeCall('appctl_status', withApps === false ? { apps: false } : { apps: true }),
             safeCall('device_history'),
             safeCall('ban_list'),
         ]);
@@ -432,12 +433,15 @@ return view.extend({
                 patch.strict != null ? (patch.strict ? '1' : '0') : ac.strict ? '1' : '0',
         };
         this.saving++;
+        var toast = wr.notify('info', _('Applying...'), { loading: true, sticky: true });
         wr.call('set_appctl', payload)
             .then(function (res) {
+                toast.dismiss();
                 if (res && res.ok) wr.notify('success', _('Saved'));
                 else wr.notify('danger', _('Failed') + ': ' + ((res && res.error) || _('unknown')));
             })
             .catch(function () {
+                toast.dismiss();
                 wr.notify('danger', _('Failed') + ': ' + _('request rejected'));
             })
             .then(function () {
@@ -564,10 +568,20 @@ return view.extend({
     },
     refresh: function () {
         var seq = ++this.reqSeq;
-        return this.load().then(
+        return this.load(false).then(
             L.bind(function (res) {
                 if (seq !== this.reqSeq) return;
-                this.ac = res[0] || null;
+                var ac = res[0] || null;
+                // 轮询响应不含应用库，沿用首次加载的数据
+                if (
+                    ac &&
+                    (!ac.apps || !ac.apps.length) &&
+                    this.ac &&
+                    this.ac.apps &&
+                    this.ac.apps.length
+                )
+                    ac.apps = this.ac.apps;
+                this.ac = ac;
                 this.history = res[1] || null;
                 this.ban = res[2] || null;
                 this.buildNames(this.history);
