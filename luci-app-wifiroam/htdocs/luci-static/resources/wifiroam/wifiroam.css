@@ -2227,6 +2227,10 @@ input.wr-switch-input:checked {
     height: auto;
     width: 100%;
 }
+.wr-apps-trend-wrap {
+    margin: 0 auto;
+    max-width: 460px;
+}
 .wr-apps-trend text {
     fill: var(--wr-muted);
     font-size: 9px;
