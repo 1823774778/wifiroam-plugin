@@ -154,6 +154,7 @@ var EVENT_TEXT = {
     client_join: _('Client joined'),
     client_leave: _('Client left'),
     roam_move: _('Roamed'),
+    roam_ping: _('Roam latency'),
     roam_steer: _('Steering requested'),
     roam_kick: _('Forced reconnect'),
     ap_online: _('AP online'),
@@ -176,7 +177,54 @@ function svg(tag, attrs, text) {
     if (text != null) n.textContent = text;
     return n;
 }
+var ICON_KINDS = {
+    phone: 1,
+    tablet: 1,
+    laptop: 1,
+    tv: 1,
+    speaker: 1,
+    camera: 1,
+    router: 1,
+    printer: 1,
+    nas: 1,
+    iot: 1,
+    aircon: 1,
+    fridge: 1,
+    cooker: 1,
+    water_heater: 1,
+    washer: 1,
+    fan: 1,
+    purifier: 1,
+    vacuum: 1,
+    doorbell: 1,
+    wired: 1,
+    generic: 1,
+};
+var ICON_LABELS = {
+    phone: _('Phone'),
+    tablet: _('Tablet'),
+    laptop: _('Laptop'),
+    tv: _('TV'),
+    speaker: _('Speaker'),
+    camera: _('Camera'),
+    router: _('Router'),
+    printer: _('Printer'),
+    nas: _('NAS'),
+    iot: _('Smart home'),
+    aircon: _('Air conditioner'),
+    fridge: _('Refrigerator'),
+    cooker: _('Rice cooker'),
+    water_heater: _('Water heater'),
+    washer: _('Washing machine'),
+    fan: _('Fan'),
+    purifier: _('Air purifier'),
+    vacuum: _('Robot vacuum'),
+    doorbell: _('Doorbell'),
+    wired: _('Wired'),
+    generic: _('Generic'),
+};
 function deviceKind(n) {
+    if (n.icon && ICON_KINDS[n.icon]) return n.icon;
     var c = n.conn || {};
     var v = wr.vendorOf(n.mac, (n.hostname || '') + ' ' + (n.name || ''));
     var kind = wr.kindOf(v && v.name, (n.name || '') + ' ' + (n.hostname || ''));
@@ -248,8 +296,6 @@ return view.extend({
                 this.status = res[1];
                 this.logs = (res[2] && res[2].events) || [];
                 this.redraw();
-                if (this._ratesRedraw && document.querySelector('.wr-dev-rates'))
-                    this._ratesRedraw();
                 var ts = document.getElementById('wr-refresh-ts');
                 if (ts)
                     ts.textContent = _('Updated') + ' ' + wr.fmtTime(Math.floor(Date.now() / 1000));
@@ -1053,6 +1099,344 @@ return view.extend({
                         }),
                     );
                 });
+                break;
+            case 'aircon':
+                g.appendChild(
+                    svg('rect', {
+                        x: x - 12,
+                        y: y - 7,
+                        width: 24,
+                        height: 10,
+                        rx: 3,
+                        fill: box.fill,
+                        stroke: box.stroke,
+                        'stroke-width': 1.6,
+                    }),
+                );
+                g.appendChild(
+                    svg('line', {
+                        x1: x - 8,
+                        y1: y - 2,
+                        x2: x + 8,
+                        y2: y - 2,
+                        stroke: plate.stroke,
+                        'stroke-width': 1.2,
+                    }),
+                );
+                [-7, -1, 5].forEach(function (dx) {
+                    g.appendChild(
+                        svg('path', {
+                            d: 'M ' + (x + dx) + ' ' + (y + 5) + ' q 2 3 0 6',
+                            fill: 'none',
+                            stroke: '#4fc3f7',
+                            'stroke-width': 1.3,
+                            'stroke-linecap': 'round',
+                        }),
+                    );
+                });
+                break;
+            case 'fridge':
+                g.appendChild(
+                    svg('rect', {
+                        x: x - 8,
+                        y: y - 12,
+                        width: 16,
+                        height: 24,
+                        rx: 3,
+                        fill: box.fill,
+                        stroke: box.stroke,
+                        'stroke-width': 1.6,
+                    }),
+                );
+                g.appendChild(
+                    svg('line', {
+                        x1: x - 5,
+                        y1: y - 1,
+                        x2: x + 5,
+                        y2: y - 1,
+                        stroke: plate.stroke,
+                        'stroke-width': 1.2,
+                    }),
+                );
+                g.appendChild(
+                    svg('line', {
+                        x1: x + 5,
+                        y1: y - 9,
+                        x2: x + 5,
+                        y2: y - 4,
+                        stroke: box.stroke,
+                        'stroke-width': 1.2,
+                    }),
+                );
+                g.appendChild(
+                    svg('line', {
+                        x1: x + 5,
+                        y1: y + 2,
+                        x2: x + 5,
+                        y2: y + 7,
+                        stroke: box.stroke,
+                        'stroke-width': 1.2,
+                    }),
+                );
+                break;
+            case 'cooker':
+                g.appendChild(
+                    svg('rect', {
+                        x: x - 9,
+                        y: y - 4,
+                        width: 18,
+                        height: 11,
+                        rx: 3,
+                        fill: box.fill,
+                        stroke: box.stroke,
+                        'stroke-width': 1.6,
+                    }),
+                );
+                g.appendChild(
+                    svg('path', {
+                        d: 'M ' + (x - 8) + ' ' + (y - 6) + ' Q ' + x + ' ' + (y - 11) + ' ' + (x + 8) + ' ' + (y - 6),
+                        fill: 'none',
+                        stroke: box.stroke,
+                        'stroke-width': 1.4,
+                    }),
+                );
+                [-12, 12].forEach(function (dx) {
+                    g.appendChild(
+                        svg('line', {
+                            x1: x + (dx < 0 ? -12 : 9),
+                            y1: y - 1,
+                            x2: x + (dx < 0 ? -9 : 12),
+                            y2: y - 1,
+                            stroke: box.stroke,
+                            'stroke-width': 1.5,
+                            'stroke-linecap': 'round',
+                        }),
+                    );
+                });
+                [-3, 2].forEach(function (dx) {
+                    g.appendChild(
+                        svg('path', {
+                            d: 'M ' + (x + dx) + ' ' + (y - 9) + ' q -2 -3 0 -5',
+                            fill: 'none',
+                            stroke: '#90a4ae',
+                            'stroke-width': 1.1,
+                            'stroke-linecap': 'round',
+                        }),
+                    );
+                });
+                break;
+            case 'water_heater':
+                g.appendChild(
+                    svg('rect', {
+                        x: x - 7,
+                        y: y - 12,
+                        width: 14,
+                        height: 24,
+                        rx: 7,
+                        fill: box.fill,
+                        stroke: box.stroke,
+                        'stroke-width': 1.6,
+                    }),
+                );
+                g.appendChild(
+                    svg('circle', {
+                        cx: x,
+                        cy: y - 6,
+                        r: 2.2,
+                        fill: plate.fill,
+                        stroke: plate.stroke,
+                        'stroke-width': 1,
+                    }),
+                );
+                g.appendChild(
+                    svg('path', {
+                        d: 'M ' + (x - 3) + ' ' + (y + 3) + ' q 2 2 4 0 q 2 2 4 0',
+                        fill: 'none',
+                        stroke: '#4fc3f7',
+                        'stroke-width': 1.3,
+                        'stroke-linecap': 'round',
+                    }),
+                );
+                break;
+            case 'washer':
+                g.appendChild(
+                    svg('rect', {
+                        x: x - 9,
+                        y: y - 10,
+                        width: 18,
+                        height: 21,
+                        rx: 3,
+                        fill: box.fill,
+                        stroke: box.stroke,
+                        'stroke-width': 1.6,
+                    }),
+                );
+                g.appendChild(
+                    svg('line', {
+                        x1: x - 6,
+                        y1: y - 7,
+                        x2: x + 6,
+                        y2: y - 7,
+                        stroke: plate.stroke,
+                        'stroke-width': 1.1,
+                    }),
+                );
+                g.appendChild(
+                    svg('circle', {
+                        cx: x,
+                        cy: y + 3,
+                        r: 6.2,
+                        fill: 'none',
+                        stroke: box.stroke,
+                        'stroke-width': 1.5,
+                    }),
+                );
+                g.appendChild(
+                    svg('circle', {
+                        cx: x,
+                        cy: y + 3,
+                        r: 3,
+                        fill: plate.fill,
+                        stroke: plate.stroke,
+                        'stroke-width': 1,
+                    }),
+                );
+                break;
+            case 'fan':
+                g.appendChild(
+                    svg('circle', {
+                        cx: x,
+                        cy: y,
+                        r: 8,
+                        fill: box.fill,
+                        stroke: box.stroke,
+                        'stroke-width': 1.5,
+                    }),
+                );
+                g.appendChild(svg('circle', { cx: x, cy: y, r: 2, fill: plate.fill, stroke: plate.stroke, 'stroke-width': 1 }));
+                [
+                    [x, y - 7],
+                    [x - 6, y + 3],
+                    [x + 6, y + 3],
+                ].forEach(function (p) {
+                    g.appendChild(
+                        svg('line', {
+                            x1: x,
+                            y1: y,
+                            x2: p[0],
+                            y2: p[1],
+                            stroke: box.stroke,
+                            'stroke-width': 1.2,
+                        }),
+                    );
+                });
+                g.appendChild(
+                    svg('line', { x1: x, y1: y + 8, x2: x, y2: y + 12, stroke: box.stroke, 'stroke-width': 1.4 }),
+                );
+                g.appendChild(
+                    svg('line', { x1: x - 4, y1: y + 12, x2: x + 4, y2: y + 12, stroke: box.stroke, 'stroke-width': 1.4 }),
+                );
+                break;
+            case 'purifier':
+                g.appendChild(
+                    svg('rect', {
+                        x: x - 7,
+                        y: y - 12,
+                        width: 14,
+                        height: 24,
+                        rx: 3,
+                        fill: box.fill,
+                        stroke: box.stroke,
+                        'stroke-width': 1.6,
+                    }),
+                );
+                [-8, -6, -4].forEach(function (dy) {
+                    g.appendChild(
+                        svg('line', {
+                            x1: x - 4,
+                            y1: y + dy,
+                            x2: x + 4,
+                            y2: y + dy,
+                            stroke: plate.stroke,
+                            'stroke-width': 1.1,
+                        }),
+                    );
+                });
+                g.appendChild(
+                    svg('circle', {
+                        cx: x,
+                        cy: y + 5,
+                        r: 3,
+                        fill: plate.fill,
+                        stroke: plate.stroke,
+                        'stroke-width': 1,
+                    }),
+                );
+                break;
+            case 'vacuum':
+                g.appendChild(
+                    svg('circle', {
+                        cx: x,
+                        cy: y,
+                        r: 8,
+                        fill: box.fill,
+                        stroke: box.stroke,
+                        'stroke-width': 1.6,
+                    }),
+                );
+                g.appendChild(
+                    svg('circle', {
+                        cx: x,
+                        cy: y,
+                        r: 3,
+                        fill: plate.fill,
+                        stroke: plate.stroke,
+                        'stroke-width': 1,
+                    }),
+                );
+                g.appendChild(
+                    svg('line', {
+                        x1: x + 6,
+                        y1: y - 4,
+                        x2: x + 9,
+                        y2: y - 7,
+                        stroke: box.stroke,
+                        'stroke-width': 1.2,
+                    }),
+                );
+                break;
+            case 'doorbell':
+                g.appendChild(
+                    svg('rect', {
+                        x: x - 6,
+                        y: y - 12,
+                        width: 12,
+                        height: 24,
+                        rx: 6,
+                        fill: box.fill,
+                        stroke: box.stroke,
+                        'stroke-width': 1.6,
+                    }),
+                );
+                g.appendChild(
+                    svg('circle', {
+                        cx: x,
+                        cy: y + 6,
+                        r: 2,
+                        fill: plate.fill,
+                        stroke: plate.stroke,
+                        'stroke-width': 1,
+                    }),
+                );
+                g.appendChild(
+                    svg('circle', {
+                        cx: x,
+                        cy: y - 6,
+                        r: 1.2,
+                        fill: '#546e7a',
+                        stroke: 'none',
+                    }),
+                );
                 break;
             default:
                 g.appendChild(
@@ -2187,6 +2571,117 @@ return view.extend({
                 self.modalOpen = false;
             });
     },
+    iconPreview: function (kind) {
+        var s = svg('svg', { width: 32, height: 30, viewBox: '0 0 34 30' });
+        var g = svg('g', {});
+        s.appendChild(g);
+        this.glyph(g, 17, 15, kind);
+        return s;
+    },
+    renderIconPicker: function (current, onChange) {
+        var self = this;
+        var nodes = {};
+        var grid = E('div', { class: 'wr-icon-grid' });
+        Object.keys(ICON_KINDS).forEach(function (kind) {
+            var btn = E(
+                'button',
+                {
+                    type: 'button',
+                    class: 'wr-icon-opt' + (kind === current ? ' active' : ''),
+                    title: ICON_LABELS[kind] || kind,
+                    click: function () {
+                        select(kind, true);
+                    },
+                },
+                self.iconPreview(kind),
+            );
+            nodes[kind] = btn;
+            grid.appendChild(btn);
+        });
+        function select(kind, notify) {
+            current = kind;
+            Object.keys(nodes).forEach(function (k) {
+                nodes[k].classList.toggle('active', k === kind);
+            });
+            if (notify && onChange) onChange(kind);
+        }
+        return {
+            el: grid,
+            get: function () {
+                return current;
+            },
+            set: function (kind) {
+                if (ICON_KINDS[kind]) select(kind, false);
+            },
+        };
+    },
+    recentActionsBlock: function (n) {
+        var macs = {};
+        function addMac(m) {
+            if (m) macs[String(m).toLowerCase()] = true;
+        }
+        addMac(n.mac);
+        (n.members || []).forEach(addMac);
+        var evs = (this.logs || []).filter(function (e) {
+            return macs[String(e.mac || '').toLowerCase()];
+        });
+        evs.sort(function (a, b) {
+            return (b.ts || 0) - (a.ts || 0);
+        });
+        var roam = null,
+            ping = null;
+        evs.forEach(function (e) {
+            if (!roam && e.type === 'roam_move') roam = e;
+            if (!ping && e.type === 'roam_ping') ping = e;
+        });
+        var leaves = 0;
+        if (roam)
+            evs.forEach(function (e) {
+                if (
+                    e.type === 'client_leave' &&
+                    Math.abs((e.ts || 0) - (roam.ts || 0)) <= 60
+                )
+                    leaves++;
+            });
+        function clock(ts) {
+            if (!ts) return '-';
+            var d = new Date(ts * 1000);
+            var p = function (x) {
+                return (x < 10 ? '0' : '') + x;
+            };
+            return p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds());
+        }
+        function summary(label, value) {
+            return E('div', { class: 'wr-dev-action' }, [
+                E('b', {}, label),
+                E('span', {}, value),
+            ]);
+        }
+        var items = evs.slice(0, 5).map(function (e) {
+            return E('div', { class: 'wr-dev-action-item' }, [
+                E('span', { class: 'wr-dev-action-time' }, clock(e.ts)),
+                E('span', { class: 'wr-dev-action-type' }, EVENT_TEXT[e.type] || e.type || '-'),
+                E('span', { class: 'wr-dev-action-info', title: e.info || '' }, e.info || '-'),
+            ]);
+        });
+        return E('div', { class: 'wr-dev-actions' }, [
+            E('div', { class: 'wr-dev-section-title' }, _('Recent actions')),
+            E('div', { class: 'wr-dev-action-summary' }, [
+                summary(
+                    _('Last roam'),
+                    roam ? (roam.info || '-') + ' · ' + clock(roam.ts) : _('No roaming record'),
+                ),
+                summary(
+                    _('Disconnects during roam'),
+                    roam ? _('%d times').format(leaves) : '-',
+                ),
+                summary(_('Roam latency'), ping ? ping.info || '-' : '-'),
+            ]),
+            items.length
+                ? E('div', {}, items)
+                : E('div', { class: 'wr-hint' }, _('No recent actions')),
+        ]);
+    },
     // ---- Client detail dialog ----
     openDetail: function (n) {
         var self = this;
@@ -2229,44 +2724,64 @@ return view.extend({
                 ),
             ];
         } else {
-            var now = Math.floor(Date.now() / 1000);
             var conn = n.conn || {};
             var wifi = conn.type === 'wifi';
             var vendor = wr.vendorOf(n.mac, (n.hostname || '') + ' ' + (n.name || ''));
-            var upSpan = null,
-                downSpan = null;
-            if (wifi) {
-                upSpan = E(
-                    'span',
-                    { class: 'wr-dev-up', title: _('Real-time send speed') },
-                    '↑ ' + _('Send') + ' ' + wr.fmtRate(conn.rx_speed),
-                );
-                downSpan = E(
-                    'span',
-                    { class: 'wr-dev-down', title: _('Real-time receive speed') },
-                    '↓ ' + _('Receive') + ' ' + wr.fmtRate(conn.tx_speed),
-                );
-                self._ratesRedraw = function () {
-                    var cur = null;
-                    ((self.topo && self.topo.nodes) || []).forEach(function (x) {
-                        if (clientKey(x) === clientKey(n)) cur = x;
-                    });
-                    if (!cur || !cur.conn) return;
-                    upSpan.textContent = '↑ ' + _('Send') + ' ' + wr.fmtRate(cur.conn.rx_speed);
-                    downSpan.textContent =
-                        '↓ ' + _('Receive') + ' ' + wr.fmtRate(cur.conn.tx_speed);
-                };
-            }
             var iconSvg = svg('svg', { width: 46, height: 34, viewBox: '0 0 46 34' });
             var ig = svg('g', {});
             iconSvg.appendChild(ig);
-            this.glyph(ig, 23, 15, deviceKind(n));
+            var picker = null;
+            function applyIcon(kind) {
+                ig.textContent = '';
+                self.glyph(ig, 23, 15, kind);
+            }
+            applyIcon(deviceKind(n));
             var nameInput = E('input', {
                 type: 'text',
                 class: 'cbi-input-text',
                 value: n.custom_name || '',
                 placeholder: _('Custom name'),
             });
+            nameInput.addEventListener('input', function () {
+                // 改名时按名称自动匹配图标（如“客厅空调” -> 空调图标）
+                var kind = wr.kindOf('', nameInput.value);
+                if (kind && ICON_KINDS[kind] && picker) {
+                    picker.set(kind);
+                    applyIcon(kind);
+                }
+            });
+            var pickerWrap = this.renderIconPicker(deviceKind(n), function (kind) {
+                applyIcon(kind);
+                wr.call('set_alias', {
+                    mac: clientKey(n),
+                    name: n.custom_name || '',
+                    icon: kind,
+                })
+                    .then(function (res) {
+                        if (res && res.ok) {
+                            n.icon = kind;
+                            wr.notify('success', _('Icon saved'));
+                        } else {
+                            wr.notify(
+                                'danger',
+                                _('Failed') + ': ' + ((res && res.error) || _('unknown')),
+                            );
+                        }
+                    })
+                    .catch(function () {
+                        wr.notify('danger', _('Failed') + ': ' + _('request rejected'));
+                    });
+            });
+            picker = pickerWrap;
+            var iconSection = E('div', { class: 'wr-dev-icons' }, [
+                E('div', { class: 'wr-dev-section-title' }, _('Device icon')),
+                pickerWrap.el,
+                E(
+                    'div',
+                    { class: 'wr-hint' },
+                    _('Renaming the device automatically picks a matching icon.'),
+                ),
+            ]);
             var nameEditRow = E('div', { class: 'wr-dev-nameedit', style: 'display:none' }, [
                 nameInput,
                 E(
@@ -2274,8 +2789,15 @@ return view.extend({
                     {
                         class: 'btn cbi-button-positive',
                         click: function () {
+                            var nm = nameInput.value;
+                            // 输入名称时 picker 已自动匹配图标；手动点选的图标优先
+                            var icon = picker.get();
                             return wr
-                                .call('set_alias', { mac: clientKey(n), name: nameInput.value })
+                                .call('set_alias', {
+                                    mac: clientKey(n),
+                                    name: nm,
+                                    icon: icon,
+                                })
                                 .then(function (res) {
                                     self.modalOpen = false;
                                     ui.hideModal();
@@ -2380,7 +2902,8 @@ return view.extend({
                 ]),
                 E('div', { class: 'wr-dev-info' }, infoLines),
                 nameEditRow,
-                wifi ? E('div', { class: 'wr-dev-rates' }, [upSpan, downSpan]) : null,
+                iconSection,
+                this.recentActionsBlock(n),
             ]);
             btns = [
                 E(
@@ -2401,7 +2924,6 @@ return view.extend({
         if (dlg)
             dlg.addEventListener('hide', function () {
                 self.modalOpen = false;
-                self._ratesRedraw = null;
             });
     },
     // Redraw the topology when the LuCI theme (or its dark mode) changes.

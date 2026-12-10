@@ -63,6 +63,16 @@ return baseclass.extend({
     ],
     // Hostname pattern -> device kind.
     NAME_KIND: [
+        // 家电优先于手机/电脑等宽泛关键词（如“小米空调”不能被“小米”判成手机）
+        [/空调|air[- ]?con(ditioner)?|冷气/, 'aircon'],
+        [/冰箱|冰柜|refrigerator|fridge|freezer/, 'fridge'],
+        [/电饭煲|电饭锅|rice[- ]?cooker|高压锅|电压力锅/, 'cooker'],
+        [/热水器|water[- ]?heater|boiler|热泵/, 'water_heater'],
+        [/洗衣机|washing[- ]?machine|washer|干衣机|烘干机/, 'washer'],
+        [/风扇|电风扇|循环扇|\bfan\b/, 'fan'],
+        [/空气净化器|净化器|air[- ]?purifier|purifier/, 'purifier'],
+        [/扫地机器人|扫地机|吸尘器|\bvacuum\b|robot[- ]?vacuum/, 'vacuum'],
+        [/门铃|doorbell|可视门铃/, 'doorbell'],
         [
             /macbook|imac|mac-?mini|thinkpad|notebook|laptop|desktop|windows|surface|\bpc\b|电脑|工作站/,
             'laptop',

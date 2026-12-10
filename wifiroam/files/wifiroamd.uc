@@ -3034,10 +3034,29 @@ function owner_events(my) {
 	if (state.prev_owner != null)
 		for (let mn, ap in owner) {
 			let old = state.prev_owner[mn];
-			if (old != null && old != ap)
-				push_event("roam_move", maccolon(mn),
-					sprintf("%s → %s", ap_display(old), ap_display(ap)),
-					client_name_of(mn, my));
+			if (old == null || old == ap) continue;
+			push_event("roam_move", maccolon(mn),
+				sprintf("%s → %s", ap_display(old), ap_display(ap)),
+				client_name_of(mn, my));
+			// 漫游后延迟 2 秒从主路由 ping 一次终端，记录链路延迟；
+			// 用路由器到终端的 RTT 近似“漫游时到主路由的延迟”。
+			let ip = my[mn]?.ip;
+			if (ip == null)
+				for (let pmn, p in state.peers) {
+					let pc = p.clients?.[mn];
+					if (pc?.ip != null) { ip = pc.ip; break; }
+				}
+			if (ip != null && match(ip, /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/)) {
+				let cmac = maccolon(mn);
+				let cname = client_name_of(mn, my);
+				uloop.timer(2000, function() {
+					let out = cmd_output(sprintf(
+						"ping -c 1 -W 1 -q %s 2>/dev/null", ip));
+					let m = match(out, /=\s*([0-9.]+)\/([0-9.]+)\/([0-9.]+)/);
+					push_event("roam_ping", cmac,
+						m ? (m[2] + " ms") : "timeout", cname);
+				});
+			}
 		}
 	state.prev_owner = owner;
 }

@@ -1538,3 +1538,93 @@ msgstr "开启应用管控后才会采集应用使用数据，精准模式可在
 
 msgid "Identified by DNS, TLS/QUIC SNI and byte signatures; private encrypted protocols may still be missed."
 msgstr "通过 DNS、TLS/QUIC SNI 与字节特征识别；私有加密协议仍可能无法识别。"
+
+msgid "Roam latency"
+msgstr "漫游延迟"
+
+msgid "Phone"
+msgstr "手机"
+
+msgid "Tablet"
+msgstr "平板"
+
+msgid "Laptop"
+msgstr "笔记本电脑"
+
+msgid "TV"
+msgstr "电视"
+
+msgid "Speaker"
+msgstr "音箱"
+
+msgid "Camera"
+msgstr "摄像头"
+
+msgid "Router"
+msgstr "路由器"
+
+msgid "Printer"
+msgstr "打印机"
+
+msgid "NAS"
+msgstr "NAS"
+
+msgid "Smart home"
+msgstr "智能家居"
+
+msgid "Air conditioner"
+msgstr "空调"
+
+msgid "Refrigerator"
+msgstr "冰箱"
+
+msgid "Rice cooker"
+msgstr "电饭煲"
+
+msgid "Water heater"
+msgstr "热水器"
+
+msgid "Washing machine"
+msgstr "洗衣机"
+
+msgid "Fan"
+msgstr "风扇"
+
+msgid "Air purifier"
+msgstr "空气净化器"
+
+msgid "Robot vacuum"
+msgstr "扫地机器人"
+
+msgid "Doorbell"
+msgstr "门铃"
+
+msgid "Generic"
+msgstr "通用"
+
+msgid "Device icon"
+msgstr "设备图标"
+
+msgid "Renaming the device automatically picks a matching icon."
+msgstr "修改名称会自动匹配对应图标。"
+
+msgid "Icon saved"
+msgstr "图标已保存"
+
+msgid "Recent actions"
+msgstr "最近动作"
+
+msgid "Last roam"
+msgstr "最近漫游"
+
+msgid "No roaming record"
+msgstr "暂无漫游记录"
+
+msgid "Disconnects during roam"
+msgstr "漫游期间断网"
+
+msgid "%d times"
+msgstr "%d 次"
+
+msgid "No recent actions"
+msgstr "暂无最近动作"
