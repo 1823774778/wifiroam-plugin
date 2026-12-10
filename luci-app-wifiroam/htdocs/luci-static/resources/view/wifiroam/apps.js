@@ -9,7 +9,7 @@
 var SVGNS = 'http://www.w3.org/2000/svg';
 // 与 common.js 的 CSS_VER 保持一致：页面自己带版本号，避免 common.js
 // 被浏览器缓存时仍引用旧样式（新布局会退化成整列堆叠）。
-var APP_CSS_VER = '20261210f';
+var APP_CSS_VER = '20261210g';
 function svgNode(tag, attrs) {
     var n = document.createElementNS(SVGNS, tag);
     Object.keys(attrs || {}).forEach(function (k) {
@@ -30,6 +30,31 @@ function keyOf(id) {
 function pct(part, total) {
     if (!total) return 0;
     return Math.max(1, Math.min(100, Math.round((part / total) * 100)));
+}
+var CAT_COLORS = {
+    video: '#ef6c00',
+    chat: '#43a047',
+    game: '#8e24aa',
+    shopping: '#e53935',
+    music: '#1e88e5',
+    life: '#00897b',
+    finance: '#f9a825',
+    tools: '#546e7a',
+    employee: '#5e35b1',
+    download: '#0277bd',
+    website: '#6d4c41',
+    live: '#d81b60',
+    social: '#00acc1',
+    news: '#7cb342',
+    office: '#3949ab',
+    web: '#90a4ae',
+    iot: '#fb8c00',
+    other: '#90a4ae',
+    _other: '#90a4ae',
+};
+var CAT_FALLBACK = ['#5c6bc0', '#26a69a', '#ec407a', '#7e57c2', '#66bb6a', '#ffa726', '#42a5f5', '#8d6e63'];
+function catColor(key, idx) {
+    return CAT_COLORS[key] || CAT_FALLBACK[idx % CAT_FALLBACK.length];
 }
 
 return view.extend({
@@ -710,6 +735,332 @@ return view.extend({
             ]),
         ]);
     },
+    categoryStats: function () {
+        var self = this;
+        var agg = {};
+        this.deviceList().forEach(function (mac) {
+            self.deviceApps(mac).forEach(function (a) {
+                var meta = self.appMeta(a.id);
+                var cat = (meta && meta.cat) || a.cat || 'other';
+                var o = agg[cat] || (agg[cat] = { key: cat, time: 0, bytes: 0 });
+                o.time += a.dur;
+                o.bytes += a.bytes;
+            });
+        });
+        var out = Object.keys(agg).map(function (k) {
+            return agg[k];
+        });
+        return out.filter(function (c) {
+            return c.time > 0 || c.bytes > 0;
+        });
+    },
+    categoryPanel: function () {
+        var self = this;
+        var metric = this.metric;
+        var valueKey = metric === 'time' ? 'time' : 'bytes';
+        var format = metric === 'time' ? wr.fmtDur : wr.fmtBytes;
+        var stats = this.categoryStats()
+            .filter(function (c) {
+                return c[valueKey] > 0;
+            })
+            .sort(function (a, b) {
+                return b[valueKey] - a[valueKey];
+            });
+        var max = 6;
+        var shown = stats.slice(0, max);
+        if (stats.length > max) {
+            var other = { key: '_other', time: 0, bytes: 0 };
+            stats.slice(max).forEach(function (c) {
+                other.time += c.time;
+                other.bytes += c.bytes;
+            });
+            shown.push(other);
+        }
+        var total = shown.reduce(function (s, c) {
+            return s + c[valueKey];
+        }, 0);
+        var chart = null;
+        if (total > 0) {
+            var C = 2 * Math.PI * 44;
+            chart = svgNode('svg', { viewBox: '0 0 120 120', class: 'wr-apps-donut' });
+            chart.appendChild(
+                svgNode('circle', {
+                    cx: 60,
+                    cy: 60,
+                    r: 44,
+                    fill: 'none',
+                    stroke: 'var(--wr-border)',
+                    'stroke-width': 16,
+                    opacity: '0.35',
+                }),
+            );
+            var offset = 0;
+            shown.forEach(function (c, idx) {
+                var len = C * (c[valueKey] / total);
+                chart.appendChild(
+                    svgNode('circle', {
+                        cx: 60,
+                        cy: 60,
+                        r: 44,
+                        fill: 'none',
+                        stroke: catColor(c.key, idx),
+                        'stroke-width': 16,
+                        'stroke-dasharray': Math.max(len - 1.5, 0.5) + ' ' + (C - len + 1.5),
+                        'stroke-dashoffset': -offset,
+                        transform: 'rotate(-90 60 60)',
+                    }),
+                );
+                offset += len;
+            });
+            var t1 = svgNode('text', {
+                x: 60,
+                y: 57,
+                'text-anchor': 'middle',
+                class: 'wr-apps-donut-total',
+            });
+            t1.textContent = format(total);
+            chart.appendChild(t1);
+            var t2 = svgNode('text', {
+                x: 60,
+                y: 73,
+                'text-anchor': 'middle',
+                class: 'wr-apps-donut-label',
+            });
+            t2.textContent = metric === 'time' ? _('Usage time') : _('Traffic');
+            chart.appendChild(t2);
+        }
+        var legend = E(
+            'div',
+            { class: 'wr-apps-donut-legend' },
+            shown.map(function (c, idx) {
+                var name = c.key === '_other' ? _('Other') : self.catName(c.key);
+                var percent = total ? Math.round((c[valueKey] / total) * 100) : 0;
+                return E('div', { class: 'wr-apps-donut-item' }, [
+                    E('span', {
+                        class: 'wr-apps-donut-dot',
+                        style: 'background:' + catColor(c.key, idx),
+                    }),
+                    E('span', { class: 'wr-apps-donut-name', title: name }, name),
+                    E(
+                        'span',
+                        { class: 'wr-apps-donut-val' },
+                        format(c[valueKey]) + ' · ' + percent + '%',
+                    ),
+                ]);
+            }),
+        );
+        return E('div', { class: 'wr-apps-panel wr-apps-category-panel' }, [
+            E('div', { class: 'wr-apps-panel-head' }, [
+                E('h3', {}, _('App categories')),
+                E(
+                    'span',
+                    { class: 'wr-hint' },
+                    metric === 'time' ? _('Usage time') : _('Traffic'),
+                ),
+            ]),
+            total > 0
+                ? E('div', { class: 'wr-apps-donut-row' }, [chart, legend])
+                : E('div', { class: 'wr-empty' }, _('No app usage yet')),
+        ]);
+    },
+    trendData: function () {
+        var self = this;
+        var days = [];
+        for (var i = 6; i >= 0; i--) days.push(this.dayStr(i));
+        var time = [];
+        var traffic = [];
+        days.forEach(function (day) {
+            var t = 0;
+            var b = 0;
+            self.deviceList().forEach(function (mac) {
+                var nd = (self.ac.ndata && self.ac.ndata[mac]) || {};
+                b += nd[day] || 0;
+                var stats = (self.ac.stats && self.ac.stats[mac]) || {};
+                Object.keys(stats).forEach(function (id) {
+                    var d = stats[id] && stats[id].days;
+                    if (d) t += d[day] || 0;
+                });
+            });
+            time.push(t);
+            traffic.push(b);
+        });
+        return { days: days, time: time, traffic: traffic };
+    },
+    trendPanel: function () {
+        var data = this.trendData();
+        var metric = this.metric;
+        var vals = metric === 'time' ? data.time : data.traffic;
+        var format = metric === 'time' ? wr.fmtDur : wr.fmtBytes;
+        var total = vals.reduce(function (s, v) {
+            return s + v;
+        }, 0);
+        var chart = null;
+        if (total > 0) {
+            var W = 320;
+            var H = 120;
+            var left = 6;
+            var right = 6;
+            var top = 10;
+            var bottom = 18;
+            var max = Math.max.apply(null, vals.concat([1]));
+            var step = (W - left - right) / vals.length;
+            var bw = Math.min(26, step * 0.62);
+            chart = svgNode('svg', { viewBox: '0 0 ' + W + ' ' + H, class: 'wr-apps-trend' });
+            chart.appendChild(
+                svgNode('line', {
+                    x1: left,
+                    y1: H - bottom,
+                    x2: W - right,
+                    y2: H - bottom,
+                    stroke: 'var(--wr-border)',
+                    'stroke-width': 1,
+                }),
+            );
+            vals.forEach(function (v, idx) {
+                var h = (v / max) * (H - top - bottom);
+                var x = left + step * idx + (step - bw) / 2;
+                var bar = svgNode('rect', {
+                    x: x,
+                    y: H - bottom - h,
+                    width: bw,
+                    height: Math.max(h, v > 0 ? 2 : 0),
+                    rx: 3,
+                    fill: 'var(--wr-primary)',
+                    opacity: idx === vals.length - 1 ? '1' : '0.45',
+                });
+                var tip = svgNode('title', {});
+                tip.textContent = data.days[idx] + ' · ' + format(v);
+                bar.appendChild(tip);
+                chart.appendChild(bar);
+                var label = svgNode('text', {
+                    x: x + bw / 2,
+                    y: H - 5,
+                    'text-anchor': 'middle',
+                });
+                label.textContent = data.days[idx].slice(5);
+                chart.appendChild(label);
+            });
+        }
+        return E('div', { class: 'wr-apps-panel wr-apps-trend-panel' }, [
+            E('div', { class: 'wr-apps-panel-head' }, [
+                E('h3', {}, _('7-day trend')),
+                this.metricTabs(),
+            ]),
+            chart
+                ? E('div', {}, [
+                      E('div', { class: 'wr-apps-trend-wrap' }, [chart]),
+                      E(
+                          'div',
+                          { class: 'wr-apps-trend-foot' },
+                          _('Total') + ': ' + format(total),
+                      ),
+                  ])
+                : E('div', { class: 'wr-empty' }, _('No app usage yet')),
+        ]);
+    },
+    timeControlPanel: function () {
+        var self = this;
+        var ban = this.ban || {};
+        var ok = !!ban.ok;
+        var enabled = ban.enabled !== false;
+        var items = (ban.items || []).slice();
+        var cb = E('input', {
+            type: 'checkbox',
+            class: 'wr-switch-input',
+            change: function (ev) {
+                if (!ok) return;
+                var on = ev.target.checked;
+                ev.target.disabled = true;
+                wr.call('set_ban', { enabled: on })
+                    .then(function (res) {
+                        if (res && res.ok)
+                            wr.notify('success', on ? _('Enabled') : _('Disabled'));
+                        else
+                            wr.notify(
+                                'danger',
+                                _('Failed') + ': ' + ((res && res.error) || _('unknown')),
+                            );
+                        return self.refresh().then(function () {
+                            self.renderBody();
+                        });
+                    })
+                    .catch(function () {
+                        wr.notify('danger', _('Failed') + ': ' + _('request rejected'));
+                        return self.refresh().then(function () {
+                            self.renderBody();
+                        });
+                    });
+            },
+        });
+        cb.checked = enabled;
+        cb.disabled = !ok;
+        var rows = items.map(function (b) {
+            var mac = keyOf(b.mac || '');
+            var days = String(b.weekdays || '')
+                .split(/\s+/)
+                .filter(function (x) {
+                    return x !== '';
+                })
+                .map(function (x) {
+                    return parseInt(x, 10);
+                })
+                .filter(function (x) {
+                    return x >= 1 && x <= 7;
+                });
+            var state = !enabled ? 'muted' : b.active ? 'on' : 'off';
+            return E(
+                'div',
+                {
+                    class: 'wr-apps-time-item',
+                    title: _('Click to edit in device details'),
+                    click: function () {
+                        self.openDevice(mac);
+                    },
+                },
+                [
+                    E('div', { class: 'wr-apps-time-main' }, [
+                        E(
+                            'div',
+                            { class: 'wr-apps-time-name' },
+                            b.name || self.devName(mac) || b.mac,
+                        ),
+                        E(
+                            'div',
+                            { class: 'wr-apps-time-meta' },
+                            wr.weekdayText(days) +
+                                ' · ' +
+                                (b.timeon || '-') +
+                                '–' +
+                                (b.timeoff || '-'),
+                        ),
+                    ]),
+                    E(
+                        'span',
+                        { class: 'wr-apps-time-state ' + state },
+                        !enabled
+                            ? _('Disabled')
+                            : b.active
+                              ? _('Blocked now')
+                              : _('Allowed now'),
+                    ),
+                ],
+            );
+        });
+        return E('div', { class: 'wr-apps-panel wr-apps-time-panel' }, [
+            E('div', { class: 'wr-apps-panel-head' }, [
+                E('h3', {}, _('Internet Schedule')),
+                ok ? E('label', { class: 'wr-apps-toggle' }, [cb, ' ' + _('Enable')]) : null,
+            ]),
+            rows.length
+                ? E('div', { class: 'wr-apps-time-list' }, rows)
+                : E('div', { class: 'wr-apps-time-empty' }, _('No schedule yet')),
+            E(
+                'div',
+                { class: 'wr-hint' },
+                _('Set or edit schedules in a device card.'),
+            ),
+        ]);
+    },
     // 当前正在使用的应用（90 秒内有流量），按使用时长聚合到应用维度。
     activeApps: function () {
         var now = Math.floor(Date.now() / 1000);
@@ -764,6 +1115,38 @@ return view.extend({
     rankingPanel: function () {
         var self = this;
         var apps = this.topApps();
+        var cats = this.categoryStats().sort(function (a, b) {
+            return (self.metric === 'time' ? b.time - a.time : b.bytes - a.bytes);
+        });
+        var chips = [
+            E(
+                'button',
+                {
+                    type: 'button',
+                    class: 'wr-apps-chip' + (this.category ? '' : ' active'),
+                    click: function () {
+                        self.category = '';
+                        self.renderBody();
+                    },
+                },
+                _('All categories'),
+            ),
+        ].concat(
+            cats.map(function (c) {
+                return E(
+                    'button',
+                    {
+                        type: 'button',
+                        class: 'wr-apps-chip' + (self.category === c.key ? ' active' : ''),
+                        click: function () {
+                            self.category = c.key;
+                            self.renderBody();
+                        },
+                    },
+                    self.catName(c.key),
+                );
+            }),
+        );
         var max = apps.reduce(function (m, a) {
             return Math.max(m, self.metric === 'time' ? a.dur : a.bytes);
         }, 0);
@@ -789,6 +1172,7 @@ return view.extend({
                 E('h3', {}, _('Top apps')),
                 this.metricTabs(),
             ]),
+            cats.length > 1 ? E('div', { class: 'wr-apps-cat-chips' }, chips) : null,
             rows.length ? E('div', {}, rows) : E('div', { class: 'wr-empty' }, _('No app usage yet')),
         ]);
     },
@@ -1475,7 +1859,14 @@ return view.extend({
                     this.devicesPanel(),
                 ]),
             ]),
-            this.devicesGridCard(),
+            E('div', { class: 'wr-apps-insights' }, [
+                this.categoryPanel(),
+                this.trendPanel(),
+            ]),
+            E('div', { class: 'wr-apps-bottom' }, [
+                this.devicesGridCard(),
+                this.timeControlPanel(),
+            ]),
             E(
                 'div',
                 { class: 'wr-appctl-tip' },

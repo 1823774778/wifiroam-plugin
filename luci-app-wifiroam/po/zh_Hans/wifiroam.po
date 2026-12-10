@@ -1631,3 +1631,25 @@ msgstr "暂无最近动作"
 
 msgid "Click to change icon"
 msgstr "点击图标更换"
+
+msgid "Usage time"
+msgstr "使用时长"
+
+msgid "App categories"
+msgstr "应用分类"
+
+msgid "7-day trend"
+msgstr "近 7 天趋势"
+
+msgid "Other"
+msgstr "其他"
+
+msgid "No schedule yet"
+msgstr "暂无定时断网计划"
+
+msgid "Click to edit in device details"
+msgstr "点击在设备详情中修改"
+
+
+msgid "Set or edit schedules in a device card."
+msgstr "在设备卡片中设置或修改定时断网。"
