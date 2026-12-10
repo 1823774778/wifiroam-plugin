@@ -16,6 +16,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
+#include <ctype.h>
+#include <fcntl.h>
 #include <unistd.h>
 #include <signal.h>
 #include <errno.h>
@@ -34,10 +37,59 @@
 
 #define DPI_QUEUE_NUM   0
 #define BLOCKLIST_PATH  "/tmp/wifiroam/dpi_blocklist"
+#define BLOCK_APPS_PATH "/tmp/wifiroam/dpi_block_apps"
+#define SIGNATURES_PATH "/tmp/wifiroam/dpi_signatures"
+#define RECOG_PATH      "/tmp/wifiroam/dpi_recognized"
 #define FLOW_CACHE_MAX  4096
 #define FLOW_TTL        120     /* seconds */
 #define NEIGH_REFRESH   10      /* neighbor cache refresh interval (s) */
 #define BL_CHECK_INTERVAL 15    /* blocklist mtime poll interval (s) */
+#define SIG_MAX_POS     16      /* max byte-position checks per dict rule */
+
+/* ---- OpenAppFilter-style signatures from feature.cfg ----
+ * U <host-pattern> <appid>   substring match on TLS SNI / HTTP Host
+ * R <path-pattern> <appid>   substring match on HTTP request path
+ * D <appid> <proto> <sport> <dport> <pos:hex|...> <search>
+ *   byte-position signature: payload[pos] must equal hex value;
+ *   negative pos counts from the end of the payload.
+ */
+typedef struct {
+	int pos;
+	unsigned char val;
+} sig_pos_t;
+
+typedef struct {
+	int appid;
+	int proto;              /* 0 any, IPPROTO_TCP, IPPROTO_UDP */
+	int sport;              /* 0 any */
+	char dport[48];
+	char search[64];
+	int npos;
+	sig_pos_t pos[SIG_MAX_POS];
+} sig_rule_t;
+
+typedef struct {
+	int appid;
+	char pattern[192];
+} sig_text_t;
+
+static sig_text_t *g_urls = NULL;
+static int g_url_n = 0;
+static sig_text_t *g_reqs = NULL;
+static int g_req_n = 0;
+static sig_rule_t *g_rules = NULL;
+static int g_rule_n = 0;
+static time_t g_sig_mtime = 0;
+
+typedef struct {
+	char mac[18];
+	int *appids;
+	int n;
+} bapp_t;
+
+static bapp_t *g_bapps = NULL;
+static int g_bapps_n = 0;
+static time_t g_bapps_mtime = 0;
 
 /* ---- blocklist: mac -> { domains[] } ---- */
 typedef struct {
@@ -152,6 +204,362 @@ static blent_t *bl_find_mac(const char *mac)
 		if (strcasecmp(g_bl[i].mac, mac) == 0)
 			return &g_bl[i];
 	return NULL;
+}
+
+/* ---------------- signatures (OpenAppFilter style) ---------------- */
+
+static int sig_text_cmp(const void *a, const void *b)
+{
+	const sig_text_t *x = a, *y = b;
+	size_t lx = strlen(x->pattern), ly = strlen(y->pattern);
+	if (lx != ly)
+		return lx < ly ? 1 : -1;      /* longer patterns first */
+	return strcmp(x->pattern, y->pattern);
+}
+
+static void sig_free(void)
+{
+	free(g_urls); g_urls = NULL; g_url_n = 0;
+	free(g_reqs); g_reqs = NULL; g_req_n = 0;
+	free(g_rules); g_rules = NULL; g_rule_n = 0;
+}
+
+static void sig_add_text(sig_text_t **arr, int *n, const char *pat, int appid)
+{
+	if (!pat || !*pat || appid <= 0) return;
+	sig_text_t *tmp = realloc(*arr, (*n + 1) * sizeof(**arr));
+	if (!tmp) return;
+	*arr = tmp;
+	sig_text_t *e = &tmp[(*n)++];
+	memset(e, 0, sizeof(*e));
+	e->appid = appid;
+	snprintf(e->pattern, sizeof(e->pattern), "%s", pat);
+}
+
+static int proto_num(const char *s)
+{
+	if (!s) return 0;
+	if (!strcmp(s, "tcp")) return IPPROTO_TCP;
+	if (!strcmp(s, "udp")) return IPPROTO_UDP;
+	return 0;
+}
+
+static void sig_load(void)
+{
+	struct stat st;
+	if (stat(SIGNATURES_PATH, &st) != 0) { sig_free(); g_sig_mtime = 0; return; }
+	FILE *f = fopen(SIGNATURES_PATH, "r");
+	if (!f) { sig_free(); g_sig_mtime = 0; return; }
+	g_sig_mtime = st.st_mtime;
+	sig_free();
+
+	char line[512];
+	while (fgets(line, sizeof(line), f)) {
+		char *p = line;
+		while (*p == ' ' || *p == '\t') p++;
+		size_t l = strlen(p);
+		while (l && (p[l-1] == '\n' || p[l-1] == '\r')) p[--l] = 0;
+		if (!*p) continue;
+		char type = p[0];
+		char *rest = p + 1;
+		if (*rest == '\t') rest++;
+		char *f1 = strsep(&rest, "\t");
+		char *f2 = rest ? strsep(&rest, "\t") : NULL;
+		if (!f1) continue;
+		if (type == 'U' || type == 'R') {
+			int appid = f2 ? atoi(f2) : 0;
+			if (type == 'U') sig_add_text(&g_urls, &g_url_n, f1, appid);
+			else sig_add_text(&g_reqs, &g_req_n, f1, appid);
+		} else if (type == 'D') {
+			int appid = atoi(f1);
+			char *proto = f2;
+			char *sport = rest ? strsep(&rest, "\t") : NULL;
+			char *dport = rest ? strsep(&rest, "\t") : NULL;
+			char *dict = rest ? strsep(&rest, "\t") : NULL;
+			char *search = rest ? strsep(&rest, "\t") : NULL;
+			if (appid <= 0 || !proto || !dict) continue;
+			sig_rule_t *tmp = realloc(g_rules, (g_rule_n + 1) * sizeof(*g_rules));
+			if (!tmp) break;
+			g_rules = tmp;
+			sig_rule_t *r = &g_rules[g_rule_n];
+			memset(r, 0, sizeof(*r));
+			r->appid = appid;
+			r->proto = proto_num(proto);
+			r->sport = sport ? atoi(sport) : 0;
+			if (dport) snprintf(r->dport, sizeof(r->dport), "%s", dport);
+			if (search) snprintf(r->search, sizeof(r->search), "%s", search);
+			char *save = NULL;
+			char *tok = strtok_r(dict, "|", &save);
+			while (tok && r->npos < SIG_MAX_POS) {
+				int idx; unsigned val;
+				if (sscanf(tok, "%d:%x", &idx, &val) == 2) {
+					r->pos[r->npos].pos = idx;
+					r->pos[r->npos].val = (unsigned char)val;
+					r->npos++;
+				}
+				tok = strtok_r(NULL, "|", &save);
+			}
+			if (r->npos > 0) g_rule_n++;
+		}
+	}
+	fclose(f);
+	if (g_url_n > 1) qsort(g_urls, g_url_n, sizeof(*g_urls), sig_text_cmp);
+	if (g_req_n > 1) qsort(g_reqs, g_req_n, sizeof(*g_reqs), sig_text_cmp);
+	syslog(LOG_INFO, "DPI signatures: %d urls, %d reqs, %d dict rules",
+	       g_url_n, g_req_n, g_rule_n);
+}
+
+static void bapps_free(void)
+{
+	int i;
+	for (i = 0; i < g_bapps_n; i++) free(g_bapps[i].appids);
+	free(g_bapps); g_bapps = NULL; g_bapps_n = 0;
+}
+
+static void bapps_load(void)
+{
+	struct stat st;
+	if (stat(BLOCK_APPS_PATH, &st) != 0) { bapps_free(); g_bapps_mtime = 0; return; }
+	FILE *f = fopen(BLOCK_APPS_PATH, "r");
+	if (!f) { bapps_free(); g_bapps_mtime = 0; return; }
+	g_bapps_mtime = st.st_mtime;
+	bapps_free();
+
+	char line[1024];
+	while (fgets(line, sizeof(line), f)) {
+		char *p = line;
+		while (*p == ' ' || *p == '\t') p++;
+		char *sp = strchr(p, ' ');
+		if (!sp) continue;
+		*sp = 0;
+		char *ids = sp + 1;
+		size_t dl = strlen(ids);
+		while (dl && (ids[dl-1] == '\n' || ids[dl-1] == '\r')) ids[--dl] = 0;
+		bapp_t *tmp = realloc(g_bapps, (g_bapps_n + 1) * sizeof(*g_bapps));
+		if (!tmp) break;
+		g_bapps = tmp;
+		bapp_t *e = &g_bapps[g_bapps_n];
+		memset(e, 0, sizeof(*e));
+		snprintf(e->mac, sizeof(e->mac), "%.17s", p);
+		char *save = NULL;
+		char *tok = strtok_r(ids, ",", &save);
+		while (tok) {
+			int id = atoi(tok);
+			if (id > 0) {
+				int *ap = realloc(e->appids, (e->n + 1) * sizeof(int));
+				if (ap) { e->appids = ap; e->appids[e->n++] = id; }
+			}
+			tok = strtok_r(NULL, ",", &save);
+		}
+		if (e->n) g_bapps_n++;
+	}
+	fclose(f);
+	syslog(LOG_INFO, "DPI block apps: %d entries", g_bapps_n);
+}
+
+static int sig_mtime_changed(void)
+{
+	struct stat st;
+	if (stat(SIGNATURES_PATH, &st) != 0) return g_sig_mtime != 0;
+	return st.st_mtime != g_sig_mtime;
+}
+
+static int bapps_mtime_changed(void)
+{
+	struct stat st;
+	if (stat(BLOCK_APPS_PATH, &st) != 0) return g_bapps_mtime != 0;
+	return st.st_mtime != g_bapps_mtime;
+}
+
+static const char *ci_strstr(const char *hay, const char *needle)
+{
+	if (!hay || !needle || !*needle) return NULL;
+	size_t nl = strlen(needle);
+	for (const char *p = hay; *p; p++) {
+		size_t i = 0;
+		while (i < nl && p[i] &&
+		       tolower((unsigned char)p[i]) == tolower((unsigned char)needle[i]))
+			i++;
+		if (i == nl) return p;
+	}
+	return NULL;
+}
+
+static int sig_text_match(sig_text_t *arr, int n, const char *text)
+{
+	int i;
+	if (!text || !*text) return 0;
+	for (i = 0; i < n; i++)
+		if (ci_strstr(text, arr[i].pattern))
+			return arr[i].appid;
+	return 0;
+}
+
+static int mem_has(const unsigned char *d, int len, const char *needle)
+{
+	size_t nl = strlen(needle);
+	int i;
+	if (!nl || (int)nl > len) return 0;
+	for (i = 0; i + (int)nl <= len; i++)
+		if (memcmp(d + i, needle, nl) == 0) return 1;
+	return 0;
+}
+
+/* dport spec: "443", "1000-2000", "!443", multiple separated by | */
+static int port_range_match(const char *spec, int port)
+{
+	char buf[64];
+	int has_not = 0;
+	char *save = NULL, *tok;
+
+	if (!spec || !*spec) return 1;
+	snprintf(buf, sizeof(buf), "%s", spec);
+	for (tok = strtok_r(buf, "|", &save); tok; tok = strtok_r(NULL, "|", &save))
+		if (*tok == '!') { has_not = 1; break; }
+
+	snprintf(buf, sizeof(buf), "%s", spec);
+	save = NULL;
+	for (tok = strtok_r(buf, "|", &save); tok; tok = strtok_r(NULL, "|", &save)) {
+		while (*tok == ' ') tok++;
+		int neg = 0;
+		if (*tok == '!') { neg = 1; tok++; }
+		while (*tok == ' ') tok++;
+		int start = 0, end = 0;
+		if (sscanf(tok, "%d-%d", &start, &end) != 2) {
+			if (sscanf(tok, "%d", &start) != 1) continue;
+			end = start;
+		}
+		int hit = (port >= start && port <= end);
+		if (has_not) {
+			if (neg && hit) return 0;
+		} else if (hit) {
+			return 1;
+		}
+	}
+	return has_not ? 1 : 0;
+}
+
+static int sig_dict_match(const unsigned char *d, int len, int proto, int sport, int dport)
+{
+	int i, j;
+	for (i = 0; i < g_rule_n; i++) {
+		sig_rule_t *r = &g_rules[i];
+		if (r->proto && r->proto != proto) continue;
+		if (r->sport && r->sport != sport) continue;
+		if (r->dport[0] && !port_range_match(r->dport, dport)) continue;
+		int ok = 1;
+		for (j = 0; j < r->npos; j++) {
+			int p = r->pos[j].pos < 0 ? len + r->pos[j].pos : r->pos[j].pos;
+			if (p < 0 || p >= len || d[p] != r->pos[j].val) { ok = 0; break; }
+		}
+		if (!ok) continue;
+		if (r->search[0] && !mem_has(d, len, r->search)) continue;
+		return r->appid;
+	}
+	return 0;
+}
+
+static int app_blocked(const char *mac, int appid)
+{
+	int i, j;
+	if (!mac) return 0;
+	for (i = 0; i < g_bapps_n; i++) {
+		if (strcasecmp(g_bapps[i].mac, mac) != 0) continue;
+		for (j = 0; j < g_bapps[i].n; j++)
+			if (g_bapps[i].appids[j] == appid) return 1;
+	}
+	return 0;
+}
+
+typedef struct {
+	int appid;
+	time_t ts;
+	char ip[46];
+} rec_cache_t;
+static rec_cache_t g_rec[512];
+static int g_rec_i = 0;
+
+/* Return 1 if this (appid, ip) was already reported within 5 minutes.
+ * The nft set keeps elements much longer, so repeated flows to the same
+ * server do not need to go through the journal again. */
+static int rec_seen(int appid, const char *ip)
+{
+	time_t now = time(NULL);
+	int i;
+	for (i = 0; i < 512; i++) {
+		if (g_rec[i].appid != appid || g_rec[i].ts == 0) continue;
+		if (strcmp(g_rec[i].ip, ip) != 0) continue;
+		if (now - g_rec[i].ts < 300) return 1;
+		g_rec[i].ts = now;
+		return 0;
+	}
+	rec_cache_t *e = &g_rec[g_rec_i++ % 512];
+	e->appid = appid;
+	e->ts = now;
+	snprintf(e->ip, sizeof(e->ip), "%s", ip);
+	return 0;
+}
+
+static void rec_write(int appid, const char *ip)
+{
+	char buf[96];
+	int n;
+	if (appid <= 0 || !ip || !*ip) return;
+	if (rec_seen(appid, ip)) return;
+	int fd = open(RECOG_PATH, O_WRONLY | O_APPEND | O_CREAT, 0644);
+	if (fd < 0) return;
+	n = snprintf(buf, sizeof(buf), "%d %s\n", appid, ip);
+	if (n > 0) {
+		ssize_t w = write(fd, buf, n);
+		(void)w;
+	}
+	close(fd);
+}
+
+/* HTTP/1.x Host + request path (plaintext only). */
+static int http_host_path(const unsigned char *d, int len, char *host, int hmax,
+                          char *path, int pmax)
+{
+	static const char *methods[] = {
+		"GET ", "POST ", "HEAD ", "PUT ", "DELETE ", "OPTIONS ",
+		"CONNECT ", "PATCH ", "PROPFIND ",
+	};
+	int is_http = 0, i;
+	for (i = 0; i < (int)(sizeof(methods) / sizeof(methods[0])); i++) {
+		size_t ml = strlen(methods[i]);
+		if (len >= (int)ml && memcmp(d, methods[i], ml) == 0) { is_http = 1; break; }
+	}
+	if (!is_http) return 0;
+
+	int p1 = -1, p2 = -1;
+	for (i = 0; i < len && i < 1024; i++) {
+		if (d[i] == ' ') {
+			if (p1 < 0) p1 = i;
+			else { p2 = i; break; }
+		}
+		if (d[i] == '\n') break;
+	}
+	if (p1 >= 0 && p2 > p1) {
+		int n = p2 - p1 - 1;
+		if (n >= pmax) n = pmax - 1;
+		if (n > 0) {
+			memcpy(path, d + p1 + 1, n);
+			path[n] = 0;
+		}
+	}
+	for (i = 0; i + 5 < len && i < 2048; i++) {
+		if ((d[i] == 'H' || d[i] == 'h') &&
+		    strncasecmp((const char *)d + i, "Host:", 5) == 0) {
+			int s = i + 5;
+			while (s < len && (d[s] == ' ' || d[s] == '\t')) s++;
+			int e = s;
+			while (e < len && d[e] != '\r' && d[e] != '\n' && e - s < hmax - 1) e++;
+			memcpy(host, d + s, e - s);
+			host[e - s] = 0;
+			break;
+		}
+	}
+	return 1;
 }
 
 /* Refresh IP->MAC cache.
@@ -558,21 +966,43 @@ static int cb(struct nfq_q_handle *qh, struct nfgenmsg *nfmsg,
 			return 0;
 		}
 
-		char sni[256];
+		char sni[256] = "";
+		char host[256] = "", path[512] = "", dstip[46];
 		blent_t *be = NULL;
 		char ipstr[46];
 		if (v6) inet_ntop(AF_INET6, saddr, ipstr, sizeof(ipstr));
 		else    inet_ntop(AF_INET, saddr, ipstr, sizeof(ipstr));
+		if (v6) inet_ntop(AF_INET6, daddr, dstip, sizeof(dstip));
+		else    inet_ntop(AF_INET, daddr, dstip, sizeof(dstip));
 		const char *mac = neigh_mac(ipstr);
 		if (mac) be = bl_find_mac(mac);
 
+		int appid = 0;
 		int snilen = tls_sni(payload + payoff, paylen, sni, sizeof(sni));
+		if (snilen > 0) {
+			snprintf(host, sizeof(host), "%s", sni);
+			appid = sig_text_match(g_urls, g_url_n, host);
+		} else if (http_host_path(payload + payoff, paylen, host, sizeof(host),
+		                          path, sizeof(path))) {
+			appid = sig_text_match(g_urls, g_url_n, host);
+			if (!appid) appid = sig_text_match(g_reqs, g_req_n, path);
+		}
+		if (!appid)
+			appid = sig_dict_match(payload + payoff, paylen, IPPROTO_TCP, sport, dport);
+		if (appid > 0) {
+			rec_write(appid, dstip);
+			if (app_blocked(mac, appid)) {
+				cache_put(h, NF_DROP, now);
+				nfq_set_verdict2(qh, id, NF_DROP, 0x2, 0, NULL);
+				return 0;
+			}
+		}
 		if (snilen > 0 && be && sni_blocked(be, sni)) {
 			cache_put(h, NF_DROP, now);
 			nfq_set_verdict2(qh, id, NF_DROP, 0x2, 0, NULL);
 			return 0;
 		}
-		/* Has payload but no SNI (not TLS) -> accept & mark to skip. */
+		/* Recognized or no further useful payload: accept & mark to skip. */
 		cache_put(h, NF_ACCEPT, now);
 		nfq_set_verdict2(qh, id, NF_ACCEPT, 0x1, 0, NULL);
 		return 0;
@@ -591,11 +1021,13 @@ static int cb(struct nfq_q_handle *qh, struct nfgenmsg *nfmsg,
 		int v = cache_get(h, now);
 		if (v >= 0) { nfq_set_verdict(qh, id, v, 0, NULL); return 0; }
 
-		char sni[256];
+		char sni[256] = "";
+		char ipstr[46], dstip[46];
 		blent_t *be = NULL;
-		char ipstr[46];
 		if (v6) inet_ntop(AF_INET6, saddr, ipstr, sizeof(ipstr));
 		else    inet_ntop(AF_INET, saddr, ipstr, sizeof(ipstr));
+		if (v6) inet_ntop(AF_INET6, daddr, dstip, sizeof(dstip));
+		else    inet_ntop(AF_INET, daddr, dstip, sizeof(dstip));
 		const char *mac = neigh_mac(ipstr);
 		if (mac) be = bl_find_mac(mac);
 
@@ -603,10 +1035,19 @@ static int cb(struct nfq_q_handle *qh, struct nfgenmsg *nfmsg,
 		if (paylen > 0)
 			snilen = quic_sni(payload + payoff, paylen, sni, sizeof(sni));
 
-		int blocked = 0;
-		if (snilen > 0 && be && sni_blocked(be, sni)) {
+		int appid = 0;
+		if (snilen > 0)
+			appid = sig_text_match(g_urls, g_url_n, sni);
+		if (!appid && paylen > 0)
+			appid = sig_dict_match(payload + payoff, paylen, IPPROTO_UDP, sport, dport);
+		if (appid > 0) {
+			rec_write(appid, dstip);
+		}
+
+		int blocked = appid > 0 && app_blocked(mac, appid);
+		if (!blocked && snilen > 0 && be && sni_blocked(be, sni)) {
 			blocked = 1;
-		} else if (be && paylen > 0) {
+		} else if (!blocked && appid == 0 && be && paylen > 0) {
 			/* SNI not available on a NEW UDP/443 flow.
 			 * A standard QUIC Initial always carries an SNI in its
 			 * CRYPTO frame.  snilen==0 therefore means this is a
@@ -677,8 +1118,12 @@ int main(int argc, char **argv)
 	sigaction(SIGTERM, &sa, NULL);
 	sigaction(SIGINT, &sa, NULL);
 
+	mkdir("/tmp/wifiroam", 0755);
 	bl_load();
-	syslog(LOG_INFO, "DPI started: blocklist %d entries", g_bl_n);
+	sig_load();
+	bapps_load();
+	syslog(LOG_INFO, "DPI started: blocklist %d, signatures %d urls/%d reqs/%d dict, blocked-apps %d",
+	       g_bl_n, g_url_n, g_req_n, g_rule_n, g_bapps_n);
 
 	/* Write our own PID file so the controller can signal us reliably.
 	 * (The shell that launched us may record the wrong PID if there is
@@ -693,8 +1138,16 @@ int main(int argc, char **argv)
 	time_t last_bl_check = time(NULL);
 	struct pollfd pfd = { .fd = fd, .events = POLLIN };
 	while (!g_stop) {
-		if (g_reload) { bl_load(); g_reload = 0;
-			syslog(LOG_INFO, "DPI reloaded: blocklist %d entries", g_bl_n); }
+		if (g_reload) {
+			bl_load();
+			sig_load();
+			bapps_load();
+			memset(g_rec, 0, sizeof(g_rec));
+			g_rec_i = 0;
+			g_reload = 0;
+			syslog(LOG_INFO, "DPI reloaded: blocklist %d, signatures %d/%d/%d, blocked-apps %d",
+			       g_bl_n, g_url_n, g_req_n, g_rule_n, g_bapps_n);
+		}
 		/* Safety net: poll with timeout so we periodically re-check
 		 * the blocklist mtime even if SIGHUP was missed. */
 		int pr = poll(&pfd, 1, BL_CHECK_INTERVAL * 1000);
@@ -708,6 +1161,12 @@ int main(int argc, char **argv)
 				bl_load();
 				syslog(LOG_INFO, "DPI auto-reloaded: blocklist %d entries", g_bl_n);
 			}
+			if (sig_mtime_changed()) {
+				sig_load();
+				memset(g_rec, 0, sizeof(g_rec));
+				g_rec_i = 0;
+			}
+			if (bapps_mtime_changed()) bapps_load();
 			last_bl_check = now;
 		}
 		if (pr == 0) continue;     /* timeout, no packets */
@@ -723,5 +1182,7 @@ int main(int argc, char **argv)
 	nfq_destroy_queue(qh);
 	nfq_close(h);
 	bl_free();
+	sig_free();
+	bapps_free();
 	return 0;
 }

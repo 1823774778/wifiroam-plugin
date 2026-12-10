@@ -182,6 +182,45 @@ function app_cfg_add_domain(out, raw) {
 	}
 }
 
+// cfg 里的 DPI 特征（dict）格式：<偏移>:<十六进制字节>，多组用 | 分隔，
+// 例如 01:f1|02:03。偏移为负表示从 payload 尾部倒推。
+function app_cfg_is_dict(s) {
+	return match(s ?? "", /^-?[0-9]+:[0-9a-fA-F]{1,2}(\|-?[0-9]+:[0-9a-fA-F]{1,2})*$/) != null;
+}
+
+// host 字段里可用的文本（SNI/Host 子串），包括 douyin、amemv.com、-dy- 等。
+function app_cfg_add_url(out, raw) {
+	let h = lc(trim(raw ?? ""));
+	if (h == "" || app_cfg_is_dict(h)) return;
+	let p = index(h, "://");
+	if (p >= 0) h = substr(h, p + 3);
+	p = index(h, "/");
+	if (p >= 0) h = substr(h, 0, p);
+	p = index(h, "?");
+	if (p >= 0) h = substr(h, 0, p);
+	if (match(h, /^[0-9a-f:]+$/) != null) return;
+	if (index(h, "^") >= 0 && index(h, "$") >= 0) return;
+	if (substr(h, 0, 2) == "*.") h = substr(h, 2);
+	else if (index(h, "*") >= 0) return;
+	let pm = match(h, /^([a-z0-9._-]+):[0-9]+$/);
+	if (pm) h = pm[1];
+	h = trim(h);
+	if (length(h) < 3) return;
+	if (index(out, h) < 0) push(out, h);
+}
+
+// request 字段里的字面路径片段（如 /mmtls、/man/api），用于 HTTP 明文识别。
+function app_cfg_add_req(out, raw) {
+	let s = lc(raw ?? "");
+	if (s == "") return;
+	let found = match(s, /\/[a-z0-9._~\/-]{3,}/g);
+	if (found == null) return;
+	for (let mm in found) {
+		let f = mm?.[0] ?? "";
+		if (length(f) >= 4 && index(out, f) < 0) push(out, f);
+	}
+}
+
 function app_cfg_parse(text) {
 	let apps = [], cats = [], seen = {}, catseen = {};
 	let cat = "", version = "";
@@ -207,12 +246,29 @@ function app_cfg_parse(text) {
 		let id = m[1];
 		if (seen[id]) continue;
 		seen[id] = true;
-		let domains = [];
+		let domains = [], urls = [], reqs = [], dicts = [], dictseen = {};
 		for (let rule in split(m[3], ",")) {
 			let f = split(rule, ";");
 			if (length(f) < 4) continue;
-			// 字段 3=host、4=request、5=dict、6=search；后几项也可能嵌入
-			// 域名（如 "^/pull.*.douyincdn.com"），一并提取以提高 DNS 覆盖率。
+			let proto = lc(trim(f[0] ?? ""));
+			let sport = trim(f[1] ?? "");
+			let dport = trim(f[2] ?? "");
+			let host = f[3] ?? "";
+			let request = f[4] ?? "";
+			let dict = trim(f[5] ?? "");
+			let search = trim(f[6] ?? "");
+			let ignore = int(f[7] ?? 0);
+			for (let h in split(lc(host), " "))
+				app_cfg_add_url(urls, h);
+			app_cfg_add_req(reqs, request);
+			if (app_cfg_is_dict(dict) && !ignore) {
+				let key = proto + "|" + sport + "|" + dport + "|" + dict + "|" + search;
+				if (!dictseen[key]) {
+					dictseen[key] = true;
+					push(dicts, { proto, sport, dport, dict, search });
+				}
+			}
+			// 字段 3-6 里的域名既用于 DNS 集合，也用于 DPI 的 SNI/Host 文本识别
 			for (let i = 3; i < length(f) && i <= 6; i++) {
 				let raw = lc(f[i] ?? "");
 				if (raw == "") continue;
@@ -221,11 +277,14 @@ function app_cfg_parse(text) {
 				// ucode 的全局 match 返回「匹配数组的数组」，每项第 0 组才是命中文本
 				let found = match(raw, /[a-z0-9][a-z0-9.-]*\.[a-z]{2,}/g);
 				if (found != null)
-					for (let mm in found)
-						app_cfg_add_domain(domains, mm?.[0] ?? "");
+					for (let mm in found) {
+						let d = mm?.[0] ?? "";
+						app_cfg_add_domain(domains, d);
+						app_cfg_add_url(urls, d);
+					}
 			}
 		}
-		push(apps, { id, name: trim(m[2]), cat, domains });
+		push(apps, { id, name: trim(m[2]), cat, domains, urls, reqs, dicts });
 	}
 	return { apps, cats, version };
 }
@@ -361,6 +420,9 @@ const APPSTATS_FLUSH = 15;   // s：统计落盘的最小间隔（重启最多�
 // 无法覆盖的 HTTPDNS 直连与 P2P 流量。blocklist 由本进程写，dpi 读。
 const DPI_QUEUE = 0;
 const DPI_BLOCKLIST = "/tmp/wifiroam/dpi_blocklist";
+const DPI_BLOCK_APPS = "/tmp/wifiroam/dpi_block_apps";
+const DPI_SIGNATURES = "/tmp/wifiroam/dpi_signatures";
+const DPI_RECOGNIZED = "/tmp/wifiroam/dpi_recognized";
 const DPI_DAEMON = "/usr/sbin/wifiroam-dpi";
 const DPI_PIDFILE = "/tmp/wifiroam-dpi.pid";
 
@@ -1116,24 +1178,28 @@ function appctl_apply_rules() {
 				APPCTL_TABLE, maccolon(mn), join(", ", APP_DOH_V4),
 				APPCTL_TABLE, maccolon(mn), join(", ", APP_DOH_V6));
 		}
-		// 对有被禁应用的终端，把新建连接首包送 DPI 解析 SNI：
-		//   - ct mark 0x1 = 已放行 (dpi 返回 accept 时携带)，命中即走快速路径
-		//   - 被拦截的包 dpi 直接 drop，不设 mark，靠其流缓存丢弃后续重传
-		//   - tcp 只送首个带载荷的数据包 (ACK & payload)；udp 送首包
+		// DPI 识别：所有被跟踪终端的首包送 queue，识别结果写入 ct mark：
+		//   - 0x1 已识别/放行，后续包直接 accept，不再重复入队
+		//   - 0x2 已识别且该终端封禁此应用，后续包直接 drop
+		//   - DNS/NTP 不进队列，避免无谓开销
+		//   - tcp 送带载荷的 ACK 包；udp 送新连接首包（QUIC/私有协议）
 		//   - 队列返回后由 fwpost 链把 packet mark 复制到 ct mark
-		//     （meta mark 为 0 的普通包不复制，避免把已标记的流冲掉）
-		if (has_block) {
-			script += sprintf(
-				"add rule inet %s forward ether saddr %s ct mark & 0x3 == 0x1 accept\n" +
-				"add rule inet %s forward ether saddr %s ct state established " +
-					"tcp flags & (fin|syn|rst|ack) == ack queue num %d\n" +
-				"add rule inet %s forward ether saddr %s ct state new meta l4proto udp queue num %d\n" +
-				"add rule inet %s fwpost ether saddr %s meta mark != 0 ct mark set meta mark\n",
-				APPCTL_TABLE, maccolon(mn),
-				APPCTL_TABLE, maccolon(mn), DPI_QUEUE,
-				APPCTL_TABLE, maccolon(mn), DPI_QUEUE,
-				APPCTL_TABLE, maccolon(mn));
-		}
+		script += sprintf(
+			"add rule inet %s forward ether saddr %s ct mark & 0x3 == 0x1 accept\n" +
+			"add rule inet %s forward ether saddr %s ct mark & 0x3 == 0x2 drop\n" +
+			"add rule inet %s forward ether saddr %s udp dport 53 accept\n" +
+			"add rule inet %s forward ether saddr %s udp dport 123 accept\n" +
+			"add rule inet %s forward ether saddr %s ct state established " +
+				"tcp flags & (fin|syn|rst|ack) == ack queue num %d bypass\n" +
+			"add rule inet %s forward ether saddr %s ct state new meta l4proto udp queue num %d bypass\n" +
+			"add rule inet %s fwpost ether saddr %s meta mark != 0 ct mark set meta mark\n",
+			APPCTL_TABLE, maccolon(mn),
+			APPCTL_TABLE, maccolon(mn),
+			APPCTL_TABLE, maccolon(mn),
+			APPCTL_TABLE, maccolon(mn),
+			APPCTL_TABLE, maccolon(mn), DPI_QUEUE,
+			APPCTL_TABLE, maccolon(mn), DPI_QUEUE,
+			APPCTL_TABLE, maccolon(mn));
 	}
 	fs.writefile(APPCTL_NFT_FILE, script);
 	cmd_output(sprintf("nft -f %s 2>/dev/null", APPCTL_NFT_FILE));
@@ -1224,6 +1290,7 @@ function pair_firewall_sync() {
 
 function appctl_table_remove() {
 	appctl_dpi_daemon("stop");
+	if (fs.access(DPI_RECOGNIZED)) fs.unlink(DPI_RECOGNIZED);
 	cmd_output(sprintf("nft delete table inet %s 2>/dev/null", APPCTL_TABLE));
 	state._nft_snap = null;
 	state._appstat_ts = 0;
@@ -1238,7 +1305,7 @@ function appctl_table_remove() {
    域名来自 APP_DEFS[*].domains（只取被禁应用的）。 */
 function appctl_dpi_write_blocklist() {
 	let devs = appctl_read_devices();
-	let lines = [];
+	let lines = [], applines = [];
 	for (let mn in devs) {
 		let d = devs[mn];
 		if (!d || !length(d.block)) continue;
@@ -1248,12 +1315,35 @@ function appctl_dpi_write_blocklist() {
 			if (!a) continue;
 			for (let dmn in a.domains) doms[dmn] = true;
 		}
-		if (!length(keys(doms))) continue;
-		for (let member in device_members_of(mn))
-			push(lines, sprintf("%s %s", maccolon(member), join(",", keys(doms))));
+		for (let member in device_members_of(mn)) {
+			let mac = maccolon(member);
+			if (length(keys(doms)))
+				push(lines, sprintf("%s %s", mac, join(",", keys(doms))));
+			// 应用 id 形式供 DPI 按特征识别后直接判定封禁
+			push(applines, sprintf("%s %s", mac, join(",", d.block)));
+		}
 	}
 	fs.mkdir("/tmp/wifiroam");
 	fs.writefile(DPI_BLOCKLIST, join("\n", lines) + "\n");
+	fs.writefile(DPI_BLOCK_APPS, join("\n", applines) + "\n");
+}
+
+// 把当前跟踪/封禁应用的 DPI 特征写到 /tmp，wifiroam-dpi 读取后按
+// SNI/Host 子串、请求路径、字节偏移特征识别应用，比等 DNS 更快更准。
+function appctl_dpi_write_signatures() {
+	let lines = [];
+	for (let a in appctl_active_apps()) {
+		for (let u in (a.urls ?? []))
+			push(lines, sprintf("U\t%s\t%s", u, a.id));
+		for (let r in (a.reqs ?? []))
+			push(lines, sprintf("R\t%s\t%s", r, a.id));
+		for (let d in (a.dicts ?? []))
+			push(lines, sprintf("D\t%s\t%s\t%s\t%s\t%s\t%s",
+				a.id, d.proto ?? "", d.sport ?? "", d.dport ?? "",
+				d.dict ?? "", replace(d.search ?? "", /\t/g, " ")));
+	}
+	fs.mkdir("/tmp/wifiroam");
+	fs.writefile(DPI_SIGNATURES, join("\n", lines) + "\n");
 }
 
 /* Resolve the actual running wifiroam-dpi PID.  The PID file may be
@@ -1281,12 +1371,14 @@ appctl_dpi_daemon = function(action) {
 	if (action == "reload") {
 		if (running) {
 			appctl_dpi_write_blocklist();
+			appctl_dpi_write_signatures();
 			cmd_output(sprintf("kill -HUP %s 2>/dev/null", pid));
 		}
 		return;
 	}
 	/* start */
 	appctl_dpi_write_blocklist();
+	appctl_dpi_write_signatures();
 	if (running) {
 		/* Already running: blocklist was just rewritten, notify the
 		 * daemon so it picks up the new domain set.  (Without this,
@@ -1299,6 +1391,47 @@ appctl_dpi_daemon = function(action) {
 	// read("all") 永远等不到 EOF，启用应用管控的 ubus 调用会一直挂起。
 	cmd_output(sprintf("%s >/dev/null 2>&1 & echo $! > %s", DPI_DAEMON, DPI_PIDFILE));
 };
+
+/* 消费 DPI 识别结果：wifiroam-dpi 按 SNI/Host/字节特征识别出应用后，
+   把 <appid> <服务器IP> 追加到 /tmp/wifiroam/dpi_recognized；这里用
+   rename 原子取走，批量写入对应应用的 nft 集合，计数器即可开始归属。
+   识别发生在连接首包，通常 1-2 秒内即可见效，不再依赖 DNS 解析。 */
+function appctl_dpi_recognized_consume() {
+	let src = DPI_RECOGNIZED, tmp = DPI_RECOGNIZED + ".read";
+	if (!fs.access(src)) return;
+	try { fs.rename(src, tmp); } catch (e) { return; }
+	let text = "";
+	try { text = fs.readfile(tmp) ?? ""; } catch (e) {}
+	fs.unlink(tmp);
+	if (text == "") return;
+	let active = {};
+	for (let a in appctl_active_apps()) active[a.id] = a;
+	let elems = {};
+	for (let line in split(text, "\n")) {
+		let p = split(trim(line ?? ""), " ");
+		if (length(p) != 2) continue;
+		let id = p[0], ip = p[1];
+		if (active[id] == null) continue;
+		let fam = index(ip, ":") >= 0 ? "v6" : "v4";
+		if (fam == "v4" && match(ip, /^\d{1,3}(\.\d{1,3}){3}$/) == null) continue;
+		if (fam == "v6" && match(ip, /^[0-9a-fA-F:]+$/) == null) continue;
+		let sn = appctl_setname(id, fam);
+		if (elems[sn] == null) elems[sn] = [];
+		push(elems[sn], ip);
+	}
+	let cmd = "", n = 0;
+	for (let sn, ips in elems) {
+		let uniq = {};
+		for (let ip in ips) uniq[ip] = true;
+		for (let ip in keys(uniq)) {
+			cmd += sprintf("nft add element inet %s %s { %s } 2>/dev/null; ",
+				APPCTL_TABLE, sn, ip);
+			if (++n >= 200) break;
+		}
+		if (n >= 200) break;
+	}
+	if (cmd != "") cmd_output(cmd);
+}
 
 /* DNS 出口锁定：只要应用识别开启，就把客户端侧的 53 重定向到本机
    dnsmasq（否则 App 自带的 HTTPDNS/私有 DNS 会让域名集合长期为空，
@@ -1565,6 +1698,11 @@ function appctl_tick() {
 		if (join(",", sort(keys(set))) != state._track_key)
 			appctl_apply_rules();
 		appctl_warm_step();
+		// DPI 进程异常退出时自动拉起；queue 带 bypass，期间不会断网
+		if (trim(cmd_output("pidof wifiroam-dpi 2>/dev/null")) == "") {
+			appctl_dpi_daemon("start");
+			appctl_apply_rules();
+		}
 		// 开启识别即重定向 53；DoT/DoH 拦截仅在精准模式
 		appctl_dnslock_apply(state.appctl.enabled, appctl_enhanced());
 	}
@@ -7292,6 +7430,11 @@ function main() {
 	uloop.interval(TICK_INTERVAL, pin_tick);
 	uloop.interval(TICK_INTERVAL, guest_tick);
 	uloop.interval(TICK_INTERVAL, appctl_tick);
+	// DPI 识别结果 2 秒消费一次，让新连接尽快进入应用集合
+	uloop.interval(2000, function() {
+		if (state.cfg.role == "cap" && state.appctl.enabled)
+			appctl_dpi_recognized_consume();
+	});
 	uloop.interval(TICK_INTERVAL, ban_tick);
 	uloop.interval(TICK_INTERVAL, devlist_tick);
 	uloop.interval(TICK_INTERVAL, device_group_refresh);

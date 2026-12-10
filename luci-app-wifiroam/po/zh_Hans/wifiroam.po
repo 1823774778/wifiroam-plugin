@@ -1344,8 +1344,8 @@ msgstr "搜索设备 / 应用"
 msgid "Export CSV"
 msgstr "导出 CSV"
 
-msgid "Auto refresh every 15s"
-msgstr "每 15 秒自动刷新"
+msgid "Auto refresh every 10s"
+msgstr "每 10 秒自动刷新"
 
 msgid "Enhanced mode"
 msgstr "精准模式"
@@ -1535,3 +1535,6 @@ msgstr "应用管控已开启。建议在高级设置中开启精准模式以提
 
 msgid "Turn on app control to collect app usage. Precise mode can be enabled in Advanced Settings."
 msgstr "开启应用管控后才会采集应用使用数据，精准模式可在高级设置中开启。"
+
+msgid "Identified by DNS, TLS/QUIC SNI and byte signatures; private encrypted protocols may still be missed."
+msgstr "通过 DNS、TLS/QUIC SNI 与字节特征识别；私有加密协议仍可能无法识别。"

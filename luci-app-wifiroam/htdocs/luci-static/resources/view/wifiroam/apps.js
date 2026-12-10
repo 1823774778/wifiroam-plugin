@@ -1256,7 +1256,9 @@ return view.extend({
                 E(
                     'div',
                     { class: 'wr-appctl-tip' },
-                    _('Identified by DNS lookups; encrypted DNS may bypass detection.'),
+                    _(
+                        'Identified by DNS, TLS/QUIC SNI and byte signatures; private encrypted protocols may still be missed.',
+                    ),
                 ),
             ]),
         ];
@@ -1266,7 +1268,7 @@ return view.extend({
         return E('div', { class: 'wr-apps-head' }, [
             this.tabs(),
             E('div', { class: 'wr-apps-head-right' }, [
-                E('span', { class: 'wr-hint' }, _('Auto refresh every 15s')),
+                E('span', { class: 'wr-hint' }, _('Auto refresh every 10s')),
                 E(
                     'button',
                     {
@@ -1477,7 +1479,7 @@ return view.extend({
         this.ban = data[2] || null;
         this.buildNames(this.history);
         this.buildAppMaps();
-        poll.add(L.bind(this.refresh, this), 15);
+        poll.add(L.bind(this.refresh, this), 10);
         this.bodyEl = E('div', { id: 'wr-apps-body' });
         var root = E('div', { class: 'wr-page wr-apps-page', id: 'wr-apps' }, [
             wr.css(),
