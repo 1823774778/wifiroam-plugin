@@ -1,4 +1,5 @@
 'use strict';
+'require baseclass';
 /*
  * Shared app icon / category helpers used by the topology client modal and
  * the dedicated app statistics page.
@@ -137,10 +138,10 @@ function appCell(id, name, live) {
         ],
     );
 }
-return {
+return baseclass.extend({
     APP_ICONS: APP_ICONS,
     CAT_ORDER: CAT_ORDER,
     CAT_NAME: CAT_NAME,
     appIcon: appIcon,
     appCell: appCell,
-};
+});
