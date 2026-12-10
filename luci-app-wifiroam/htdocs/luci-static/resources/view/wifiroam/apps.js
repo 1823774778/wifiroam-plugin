@@ -7,6 +7,9 @@
 'require wifiroam.appicons as ai';
 
 var SVGNS = 'http://www.w3.org/2000/svg';
+// 与 common.js 的 CSS_VER 保持一致：页面自己带版本号，避免 common.js
+// 被浏览器缓存时仍引用旧样式（新布局会退化成整列堆叠）。
+var APP_CSS_VER = '20261210c';
 function svgNode(tag, attrs) {
     var n = document.createElementNS(SVGNS, tag);
     Object.keys(attrs || {}).forEach(function (k) {
@@ -1482,7 +1485,10 @@ return view.extend({
         poll.add(L.bind(this.refresh, this), 10);
         this.bodyEl = E('div', { id: 'wr-apps-body' });
         var root = E('div', { class: 'wr-page wr-apps-page', id: 'wr-apps' }, [
-            wr.css(),
+            E('link', {
+                rel: 'stylesheet',
+                href: L.resource('wifiroam/wifiroam.css') + '?v=' + APP_CSS_VER,
+            }),
             this.bodyEl,
         ]);
         window.setTimeout(L.bind(this.renderBody, this), 0);
