@@ -266,9 +266,6 @@ function app_track_rebuild(limit) {
 	APP_TRACKED = [];
 	for (let i = 0; i < length(cand) && i < limit; i++)
 		push(APP_TRACKED, cand[i].a);
-	// 跟踪集合变化后，DNS 预热缓存需要按新应用域名重建
-	state._warm_list = null;
-	state._warm_i = 0;
 }
 
 function app_cfg_apply(parsed, limit) {
@@ -6297,6 +6294,9 @@ let api_obj = {
 			state.appctl.enhanced = enh;
 			state.appctl.strict = strict;
 			app_track_rebuild(tl);
+			// 跟踪集合变化后，DNS 预热缓存需要按新应用域名重建
+			state._warm_list = null;
+			state._warm_i = 0;
 			state.appctl.devices = appctl_read_devices();
 
 			let dirty = appctl_dnsmasq_sync(on);
@@ -6393,6 +6393,9 @@ let api_obj = {
 
 			app_cfg_apply(parsed, tl);
 			APP_CFG_META.source = APP_CFG_PATH;
+			// 应用库变化后，DNS 预热缓存需要按新应用域名重建
+			state._warm_list = null;
+			state._warm_i = 0;
 			state.appctl.devices = appctl_read_devices();
 			if (state.appctl.enabled) {
 				appctl_apply_rules();
