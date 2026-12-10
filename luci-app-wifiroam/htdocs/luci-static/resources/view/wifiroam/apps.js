@@ -629,13 +629,11 @@ return view.extend({
         var dur = 0;
         var bytes = 0;
         var active = 0;
-        var blocked = 0;
         var appSet = {};
         this.deviceList().forEach(function (mac) {
             var t = self.deviceTotals(mac);
             dur += t.dur;
             bytes += t.traffic;
-            blocked += t.blocked;
             if (t.dur > 0 || t.bytes > 0) active++;
             self.deviceApps(mac).forEach(function (a) {
                 if (a.dur > 0 || a.bytes > 0) appSet[a.id] = true;
@@ -653,7 +651,6 @@ return view.extend({
             card(_('Traffic'), wr.fmtBytes(bytes), _('Total network traffic')),
             card(_('Active devices'), '' + active, _('With app usage in this period')),
             card(_('Active apps'), '' + Object.keys(appSet).length, _('Recognized in this period')),
-            card(_('Blocked rules'), '' + blocked, _('Device-app blocks')),
         ]);
     },
     // 当前正在使用的应用（90 秒内有流量），按使用时长聚合到应用维度。
@@ -973,7 +970,7 @@ return view.extend({
             type: 'text',
             class: 'cbi-input-text',
             placeholder: _('Search device / app'),
-            style: 'width:16em',
+            style: 'width:16em;max-width:100%',
             value: this.search,
             input: function (ev) {
                 self.search = ev.target.value;
@@ -1082,27 +1079,42 @@ return view.extend({
                     !!ac.enabled,
                     false,
                     function (on) {
-                        self.saveAppctl({ enabled: on });
+                        // 首次开启时同步启用精准模式，否则终端自带 DNS 会绕过识别
+                        self.saveAppctl({ enabled: on, enhanced: on ? true : ac.enhanced });
                     },
                     _('Collect app usage and enforce per-device rules'),
                 ),
             ]),
             E('div', { class: 'wr-apps-controls' }, [
-                E(
-                    'span',
-                    { class: 'wr-hint' },
-                    _('Precise mode') +
-                        ': ' +
-                        (ac.enhanced ? _('Enabled') : _('Disabled')) +
-                        ' · ' +
-                        _('Strict mode') +
-                        ': ' +
-                        (ac.strict ? _('Enabled') : _('Disabled')),
+                toggle(
+                    _('Precise mode'),
+                    ac.enhanced === true,
+                    false,
+                    function (on) {
+                        self.saveAppctl({ enhanced: on });
+                    },
+                    _('Redirect client DNS and suspend hardware offload for accurate recognition'),
                 ),
+                toggle(
+                    _('Strict mode'),
+                    ac.strict === true,
+                    false,
+                    function (on) {
+                        self.saveAppctl({ strict: on });
+                    },
+                    _('Also block DoT/DoH and QUIC for devices with blocked apps'),
+                ),
+                ac.enabled && !ac.enhanced
+                    ? E(
+                          'span',
+                          { class: 'wr-apps-warn' },
+                          _('Turn on Precise mode for reliable app recognition'),
+                      )
+                    : null,
                 E(
                     'a',
                     { href: '#/admin/mesh/management/advanced' },
-                    _('Configure in Advanced Settings'),
+                    _('Advanced Settings'),
                 ),
                 E(
                     'span',
@@ -1118,6 +1130,57 @@ return view.extend({
                     _('Changes apply immediately; DNS may restart briefly.'),
                 ),
             ]),
+        ]);
+    },
+    guideCard: function () {
+        var self = this;
+        var ac = this.ac;
+        var on = ac.enabled === true;
+        var actions = [];
+        if (!on)
+            actions.push(
+                E(
+                    'button',
+                    {
+                        class: 'btn cbi-button-positive',
+                        click: function () {
+                            self.saveAppctl({ enabled: true, enhanced: true });
+                        },
+                    },
+                    _('Enable now'),
+                ),
+            );
+        actions.push(
+            E(
+                'a',
+                { class: 'btn cbi-button', href: '#/admin/mesh/management/advanced' },
+                _('Advanced Settings'),
+            ),
+        );
+        actions.push(
+            E(
+                'button',
+                {
+                    class: 'btn cbi-button',
+                    click: function () {
+                        self.refresh();
+                    },
+                },
+                _('Refresh'),
+            ),
+        );
+        return E('div', { class: 'wr-apps-panel wr-apps-guide' }, [
+            E('h3', {}, on ? _('Waiting for app data') : _('App recognition is off')),
+            E(
+                'div',
+                { class: 'wr-hint' },
+                on
+                    ? _(
+                          'App control is enabled. Precise mode and DNS redirection improve recognition; data usually appears within 1-2 minutes.',
+                      )
+                    : _('Turn on app control to collect app usage. Precise mode is recommended.'),
+            ),
+            E('div', { class: 'wr-apps-guide-actions' }, actions),
         ]);
     },
     renderBody: function () {
@@ -1145,6 +1208,11 @@ return view.extend({
             ]);
             return;
         }
+        // 还没有任何识别数据时，只显示开关和引导，避免整页空面板
+        if (!Object.keys(ac.stats || {}).length) {
+            dom.content(this.bodyEl, [this.controlCard(), this.guideCard()]);
+            return;
+        }
         var allDevices = this.deviceList();
         // 默认只展示已识别出应用的设备；搜索时放开限制以便找到任意终端。
         var visible =
@@ -1163,7 +1231,7 @@ return view.extend({
             ]),
             this.controlCard(),
             this.summaryCards(),
-            this.activeAppsPanel(),
+            this.activeApps().length ? this.activeAppsPanel() : null,
             E('div', { class: 'wr-apps-grid' }, [
                 this.rankingPanel(),
                 this.devicesPanel(),

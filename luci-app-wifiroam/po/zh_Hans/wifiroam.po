@@ -1475,3 +1475,27 @@ msgstr "%d 台设备"
 
 msgid "No recognized devices yet. Turn on \"All devices\" to show every client."
 msgstr "暂未识别到设备。打开“全部设备”可显示所有终端。"
+
+msgid "Turn on Precise mode for reliable app recognition"
+msgstr "建议开启精准模式，否则应用识别会不完整"
+
+msgid "Redirect client DNS and suspend hardware offload for accurate recognition"
+msgstr "重定向终端 DNS 并暂停硬件加速，以保证识别准确"
+
+msgid "Also block DoT/DoH and QUIC for devices with blocked apps"
+msgstr "对存在封禁应用的终端额外拦截 DoT/DoH 与 QUIC"
+
+msgid "Enable now"
+msgstr "立即开启"
+
+msgid "Waiting for app data"
+msgstr "正在等待应用数据"
+
+msgid "App recognition is off"
+msgstr "应用识别未开启"
+
+msgid "App control is enabled. Precise mode and DNS redirection improve recognition; data usually appears within 1-2 minutes."
+msgstr "应用管控已开启。精准模式和 DNS 重定向可提高识别率，通常 1–2 分钟内出现数据。"
+
+msgid "Turn on app control to collect app usage. Precise mode is recommended."
+msgstr "开启应用管控后才会采集应用使用数据，建议同时开启精准模式。"

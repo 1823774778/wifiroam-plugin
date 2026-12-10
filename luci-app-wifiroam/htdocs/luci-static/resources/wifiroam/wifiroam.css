@@ -1940,6 +1940,24 @@ input.wr-switch-input:checked {
     text-overflow: ellipsis;
     white-space: nowrap;
 }
+.wr-apps-warn {
+    color: #b26a00;
+    font-size: 0.85em;
+}
+.wr-apps-guide {
+    display: flex;
+    flex-direction: column;
+    gap: 0.6em;
+}
+.wr-apps-guide h3 {
+    font-size: 1em;
+    margin: 0;
+}
+.wr-apps-guide-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5em;
+}
 @media (max-width: 900px) {
     .wr-apps-grid {
         grid-template-columns: minmax(0, 1fr);

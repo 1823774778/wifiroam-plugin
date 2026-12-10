@@ -211,8 +211,19 @@ function app_cfg_parse(text) {
 		for (let rule in split(m[3], ",")) {
 			let f = split(rule, ";");
 			if (length(f) < 4) continue;
-			for (let h in split(f[3] ?? "", " "))
-				app_cfg_add_domain(domains, h);
+			// 字段 3=host、4=request、5=dict、6=search；后几项也可能嵌入
+			// 域名（如 "^/pull.*.douyincdn.com"），一并提取以提高 DNS 覆盖率。
+			for (let i = 3; i < length(f) && i <= 6; i++) {
+				let raw = lc(f[i] ?? "");
+				if (raw == "") continue;
+				for (let h in split(raw, " "))
+					app_cfg_add_domain(domains, h);
+				// ucode 的全局 match 返回「匹配数组的数组」，每项第 0 组才是命中文本
+				let found = match(raw, /[a-z0-9][a-z0-9.-]*\.[a-z]{2,}/g);
+				if (found != null)
+					for (let mm in found)
+						app_cfg_add_domain(domains, mm?.[0] ?? "");
+			}
 		}
 		push(apps, { id, name: trim(m[2]), cat, domains });
 	}
@@ -414,7 +425,7 @@ let state = {
 	appctl: { enabled: false, enhanced: false, strict: false, devices: {}, stats: {}, day: "", online: {}, ndata: {} },
 	ban: { enabled: false, list: [], sig: "", active: {} },
 	_nft_snap: null,    // CAP: 上次 nft 计数快照 { "<mac>|<app>": { pk, by } }
-	_dnslock_on: null,  // CAP: DNS 出口锁定链当前状态（null = 未同步，首轮强制对齐）
+	_dnslock_on: null,  // CAP: DNS 重定向/DoT 锁定链签名（null = 未同步，首轮强制对齐）
 	_appstat_ts: 0,     // CAP: 上次采样时刻
 	_appstat_dirty: false,
 	_appstat_saved: 0,
@@ -1168,7 +1179,7 @@ function appctl_table_remove() {
 	state._nft_snap = null;
 	state._appstat_ts = 0;
 	state._track_key = "";
-	state._dnslock_on = false;
+	state._dnslock_on = null;
 }
 
 /* ---------- DPI ---------- */
@@ -1238,40 +1249,49 @@ appctl_dpi_daemon = function(action) {
 	cmd_output(sprintf("%s & echo $! > %s", DPI_DAEMON, DPI_PIDFILE));
 };
 
-/* DNS 出口锁定（精准模式）：把客户端侧的 53 重定向到本机 dnsmasq，
-   拦截 DoT(853) 与知名公共 DoH 的 443，防止 App 用内置 HTTPDNS/私有 DNS
-   绕过路由器解析（域名识别最大的漏网来源）。
+/* DNS 出口锁定：只要应用识别开启，就把客户端侧的 53 重定向到本机
+   dnsmasq（否则 App 自带的 HTTPDNS/私有 DNS 会让域名集合长期为空，
+   这是识别不到应用最主要的原因）。DoT(853) 与知名公共 DoH 的 443
+   只在精准模式下拦截，避免普通模式过度影响终端。
    只匹配 br-lan / br-guest 入方向，路由器自身出向不受影响；
    redirect 的回包由 conntrack 自动改回原始源地址，客户端无感知。
    实测内核不支持规则内带 timeout 的集合元素刷新，故只锁 DNS 不做刷新。 */
-function appctl_dnslock_apply(on) {
-	if (on == state._dnslock_on) return;
-	state._dnslock_on = on;
+function appctl_dnslock_apply(nat_on, strict_on) {
+	nat_on = nat_on == true;
+	strict_on = strict_on == true;
+	let sig = (nat_on ? "1" : "0") + (strict_on ? "1" : "0");
+	if (sig == state._dnslock_on) return;
+	state._dnslock_on = sig;
 	// 先单独清旧链：链不存在/非空的报错由 shell 吞掉（nft -f 遇错会中止
 	// 整个文件，不能把幂等清理和创建放进同一脚本）
 	cmd_output(sprintf("nft flush chain inet %s dnsnat 2>/dev/null; nft delete chain inet %s dnsnat 2>/dev/null",
 		APPCTL_TABLE, APPCTL_TABLE));
 	cmd_output(sprintf("nft flush chain inet %s dnslock 2>/dev/null; nft delete chain inet %s dnslock 2>/dev/null",
 		APPCTL_TABLE, APPCTL_TABLE));
-	if (!on) return;
+	if (!nat_on && !strict_on) return;
 	let iifs = sprintf('{ "%s", "%s" }', state.brdev, GUEST_BRIDGE);
 	// 注意：这是 nft -f 脚本（无 shell），块定义不能带单引号
-	let script = sprintf(
-		"add chain inet %s dnsnat { type nat hook prerouting priority dstnat; policy accept; }\n" +
-		"add chain inet %s dnslock { type filter hook prerouting priority -5; policy accept; }\n" +
-		"add rule inet %s dnsnat iifname %s udp dport 53 counter redirect\n" +
-		"add rule inet %s dnsnat iifname %s tcp dport 53 counter redirect\n" +
-		"add rule inet %s dnsnat iifname %s meta nfproto ipv6 udp dport 53 counter redirect\n" +
-		"add rule inet %s dnsnat iifname %s meta nfproto ipv6 tcp dport 53 counter redirect\n" +
-		"add rule inet %s dnslock iifname %s meta l4proto { tcp, udp } th dport 853 counter drop\n" +
-		"add rule inet %s dnslock iifname %s ip daddr { %s } tcp dport 443 counter drop\n" +
-		"add rule inet %s dnslock iifname %s ip6 daddr { %s } tcp dport 443 counter drop\n",
-		APPCTL_TABLE, APPCTL_TABLE,
-		APPCTL_TABLE, iifs, APPCTL_TABLE, iifs,
-		APPCTL_TABLE, iifs, APPCTL_TABLE, iifs,
-		APPCTL_TABLE, iifs,
-		APPCTL_TABLE, iifs, join(", ", APP_DOH_V4),
-		APPCTL_TABLE, iifs, join(", ", APP_DOH_V6));
+	let script = "";
+	if (nat_on) {
+		script += sprintf(
+			"add chain inet %s dnsnat { type nat hook prerouting priority dstnat; policy accept; }\n" +
+			"add rule inet %s dnsnat iifname %s udp dport 53 counter redirect\n" +
+			"add rule inet %s dnsnat iifname %s tcp dport 53 counter redirect\n" +
+			"add rule inet %s dnsnat iifname %s meta nfproto ipv6 udp dport 53 counter redirect\n" +
+			"add rule inet %s dnsnat iifname %s meta nfproto ipv6 tcp dport 53 counter redirect\n",
+			APPCTL_TABLE, APPCTL_TABLE, iifs, APPCTL_TABLE, iifs,
+			APPCTL_TABLE, iifs, APPCTL_TABLE, iifs);
+	}
+	if (strict_on) {
+		script += sprintf(
+			"add chain inet %s dnslock { type filter hook prerouting priority -5; policy accept; }\n" +
+			"add rule inet %s dnslock iifname %s meta l4proto { tcp, udp } th dport 853 counter drop\n" +
+			"add rule inet %s dnslock iifname %s ip daddr { %s } tcp dport 443 counter drop\n" +
+			"add rule inet %s dnslock iifname %s ip6 daddr { %s } tcp dport 443 counter drop\n",
+			APPCTL_TABLE, APPCTL_TABLE, iifs,
+			APPCTL_TABLE, iifs, join(", ", APP_DOH_V4),
+			APPCTL_TABLE, iifs, join(", ", APP_DOH_V6));
+	}
 	fs.writefile(APPCTL_NFT_FILE, script);
 	cmd_output(sprintf("nft -f %s 2>/dev/null", APPCTL_NFT_FILE));
 	fs.unlink(APPCTL_NFT_FILE);
@@ -1457,6 +1477,22 @@ function appctl_warm_list() {
 	return out;
 }
 
+// 首次启用/启动时在后台批量解析关注域名，避免只靠每 10 秒一个的预热
+// 让用户等上几十分钟才看到识别结果。脚本后台执行，不阻塞主循环。
+function appctl_warm_burst() {
+	let list = appctl_warm_list();
+	if (!length(list)) return;
+	let body = "#!/bin/sh\n";
+	for (let i = 0; i < length(list); i++) {
+		body += sprintf("nslookup %s 127.0.0.1 >/dev/null 2>&1 &\n", list[i]);
+		if ((i + 1) % 16 == 0) body += "wait\n";
+	}
+	body += "wait\n";
+	let script = "/tmp/wifiroam-warm.sh";
+	fs.writefile(script, body);
+	cmd_output(sprintf("chmod +x %s; %s >/dev/null 2>&1 &", script, script));
+}
+
 function appctl_warm_step() {
 	if (state._warm_list == null)
 		state._warm_list = appctl_warm_list();
@@ -1477,8 +1513,8 @@ function appctl_tick() {
 		if (join(",", sort(keys(set))) != state._track_key)
 			appctl_apply_rules();
 		appctl_warm_step();
-		// 精准模式的 DNS 出口锁定：幂等，状态变化时才重建链
-		appctl_dnslock_apply(appctl_enhanced());
+		// 开启识别即重定向 53；DoT/DoH 拦截仅在精准模式
+		appctl_dnslock_apply(state.appctl.enabled, appctl_enhanced());
 	}
 	appctl_sample();
 	if (state._appstat_dirty && time() - state._appstat_saved >= APPSTATS_FLUSH)
@@ -1494,22 +1530,26 @@ function appctl_load() {
 	appctl_read_devices();
 	appstats_load();
 	if (state.cfg.role != "cap" || !state.appctl.enabled) {
-		// 关闭状态也要把之前精准模式挂起的 hw offload 恢复回来
+		// 关闭状态也要清掉上次运行残留的 nft 规则（含 DNS 重定向），
+		// 并把精准模式挂起的 hw offload 恢复回来
 		if (state.cfg.role == "cap") {
-			appctl_dpi_daemon("stop");
+			appctl_table_remove();
 			appctl_hw_suspend(false);
+			if (appctl_dnsmasq_sync(false))
+				cmd_output("/etc/init.d/dnsmasq restart >/dev/null 2>&1");
 		}
 		return;
 	}
 	let schema_changed = appctl_nft_schema();
 	appctl_apply_rules();
 	appctl_dpi_daemon("start");
-	appctl_dnslock_apply(appctl_enhanced());
+	appctl_dnslock_apply(state.appctl.enabled, appctl_enhanced());
 	appctl_hw_suspend(appctl_enhanced());
 	// 升级后新增了 v6 集合，需把 dnsmasq 的 ipset 段补齐（内容一致时不会重启）；
 	// 集合结构刚被重建时也必须重启，让 dnsmasq 重新绑定新集合
 	if (schema_changed || appctl_dnsmasq_sync(true))
 		cmd_output("/etc/init.d/dnsmasq restart >/dev/null 2>&1");
+	appctl_warm_burst();
 }
 
 // ------------------------------------------------- flow offloading (network)
@@ -6306,7 +6346,7 @@ let api_obj = {
 				if (appctl_nft_schema()) dirty = true;
 				appctl_apply_rules();
 				appctl_dpi_daemon("start");
-				appctl_dnslock_apply(enh);
+				appctl_dnslock_apply(on, enh);
 				appctl_hw_suspend(enh);
 			}
 			else {
@@ -6316,6 +6356,8 @@ let api_obj = {
 			// dnsmasq 需要重读 nftset 配置才生效，约 1s DNS 瞬断
 			if (dirty)
 				cmd_output("/etc/init.d/dnsmasq restart >/dev/null 2>&1");
+			if (on)
+				appctl_warm_burst();
 			return { ok: true, enabled: on, enhanced: enh, strict,
 			         track_limit: tl, tracked: length(APP_TRACKED) };
 		},
@@ -6404,6 +6446,8 @@ let api_obj = {
 			}
 			if (appctl_dnsmasq_sync(state.appctl.enabled))
 				cmd_output("/etc/init.d/dnsmasq restart >/dev/null 2>&1");
+			if (state.appctl.enabled)
+				appctl_warm_burst();
 			return { ok: true, apps: length(APP_DEFS), cats: length(APP_CATS),
 			         tracked: length(APP_TRACKED), track_limit: tl,
 			         version: parsed.version ?? "" };
