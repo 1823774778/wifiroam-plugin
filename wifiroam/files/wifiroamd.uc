@@ -293,18 +293,19 @@ function app_cfg_load() {
 			source: path, version: "", apps: 0, domains: 0, cats: 0,
 			ts: time(), error: "missing_or_invalid",
 		};
-		log("app cfg load failed: " + path);
+		printf("wifiroam: app cfg load failed: %s\n", path);
 		return false;
 	}
 	app_cfg_apply(parsed, app_cfg_track_limit());
 	APP_CFG_META.source = path;
-	log(sprintf("app cfg loaded: %d apps, %d cats, %d tracked (%s)",
-		length(APP_DEFS), length(APP_CATS), length(APP_TRACKED), path));
+	printf("wifiroam: app cfg loaded: %d apps, %d cats, %d tracked (%s)\n",
+		length(APP_DEFS), length(APP_CATS), length(APP_TRACKED), path);
 	return true;
 }
 
 function appctl_migrate_id(id) {
-	if (appctl_app(id) != null) return id;
+	for (let a in APP_DEFS)
+		if (a.id == id) return id;
 	let name = APP_OLD_NAMES[id];
 	if (name == null) return id;
 	for (let a in APP_DEFS)
