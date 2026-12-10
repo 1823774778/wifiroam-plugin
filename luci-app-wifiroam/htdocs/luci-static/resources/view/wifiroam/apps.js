@@ -42,6 +42,7 @@ return view.extend({
     category: '',
     onlyUsed: true,
     onlyBlocked: false,
+    showAllDevices: false,
     expanded: {},
     saving: 0,
     reqSeq: 0,
@@ -299,6 +300,11 @@ return view.extend({
         }, this);
         return out;
     },
+    // 已识别设备：至少有一个应用被识别到（含已封禁应用）。
+    // 默认只展示这类设备，避免在线但未识别出应用的终端刷屏。
+    isRecognized: function (mac) {
+        return this.deviceApps(mac).length > 0;
+    },
     deviceTotals: function (mac) {
         var apps = this.deviceApps(mac);
         var dur = 0;
@@ -333,11 +339,12 @@ return view.extend({
                 out.push(k);
             });
         });
+        var self = this;
         out.sort(function (a, b) {
-            var ta = this.deviceTotals(a);
-            var tb = this.deviceTotals(b);
+            var ta = self.deviceTotals(a);
+            var tb = self.deviceTotals(b);
             return tb.dur + tb.bytes - (ta.dur + ta.bytes) || a.localeCompare(b);
-        }, this);
+        });
         return out;
     },
     buildAppMaps: function () {
@@ -623,12 +630,16 @@ return view.extend({
         var bytes = 0;
         var active = 0;
         var blocked = 0;
+        var appSet = {};
         this.deviceList().forEach(function (mac) {
             var t = self.deviceTotals(mac);
             dur += t.dur;
             bytes += t.traffic;
             blocked += t.blocked;
             if (t.dur > 0 || t.bytes > 0) active++;
+            self.deviceApps(mac).forEach(function (a) {
+                if (a.dur > 0 || a.bytes > 0) appSet[a.id] = true;
+            });
         });
         function card(label, value, hint) {
             return E('div', { class: 'wr-apps-card' }, [
@@ -641,7 +652,59 @@ return view.extend({
             card(_('App usage time'), wr.fmtDur(dur), _('Identified apps')),
             card(_('Traffic'), wr.fmtBytes(bytes), _('Total network traffic')),
             card(_('Active devices'), '' + active, _('With app usage in this period')),
+            card(_('Active apps'), '' + Object.keys(appSet).length, _('Recognized in this period')),
             card(_('Blocked rules'), '' + blocked, _('Device-app blocks')),
+        ]);
+    },
+    // 当前正在使用的应用（90 秒内有流量），按使用时长聚合到应用维度。
+    activeApps: function () {
+        var now = Math.floor(Date.now() / 1000);
+        var agg = {};
+        this.deviceList().forEach(function (mac) {
+            this.deviceApps(mac).forEach(function (a) {
+                if (!a.last || now - a.last > 90) return;
+                var o = (agg[a.id] = agg[a.id] || {
+                    id: a.id,
+                    name: a.name,
+                    cat: a.cat,
+                    dur: 0,
+                    bytes: 0,
+                    devices: 0,
+                });
+                o.dur += a.dur;
+                o.bytes += a.bytes;
+                o.devices++;
+            });
+        }, this);
+        var out = Object.keys(agg).map(function (k) {
+            return agg[k];
+        });
+        out.sort(function (a, b) {
+            return b.dur - a.dur || b.bytes - a.bytes || a.name.localeCompare(b.name);
+        });
+        return out.slice(0, 16);
+    },
+    activeAppsPanel: function () {
+        var rows = this.activeApps().map(function (a) {
+            return E('div', { class: 'wr-apps-live-chip', title: a.name }, [
+                ai.appIcon(a.id, a.name),
+                E('span', { class: 'wr-apps-live-name' }, a.name),
+                E(
+                    'span',
+                    { class: 'wr-apps-live-meta' },
+                    wr.fmtDur(a.dur) +
+                        (a.devices > 1 ? ' · ' + _('%d devices').format(a.devices) : ''),
+                ),
+            ]);
+        });
+        return E('div', { class: 'wr-apps-panel wr-apps-live-panel' }, [
+            E('div', { class: 'wr-apps-panel-head' }, [
+                E('h3', {}, _('In use now')),
+                E('span', { class: 'wr-hint' }, _('Active in the last 90 seconds')),
+            ]),
+            rows.length
+                ? E('div', { class: 'wr-apps-live-grid' }, rows)
+                : E('div', { class: 'wr-empty' }, _('No app activity in the last 90 seconds')),
         ]);
     },
     rankingPanel: function () {
@@ -756,6 +819,10 @@ return view.extend({
         var open = !!this.expanded[mac];
         var now = Math.floor(Date.now() / 1000);
         var live = t.last && now - t.last < 90;
+        var cur = null;
+        apps.forEach(function (a) {
+            if (a.last && now - a.last < 90 && (!cur || a.last > cur.last)) cur = a;
+        });
         // 取消「仅看已用」、按分类筛选或搜索时，展示 cfg 中的全部应用，
         // 未进入常用跟踪列表的应用也能在这里直接封禁。
         var pool =
@@ -811,6 +878,12 @@ return view.extend({
                 E('span', { class: 'wr-apps-device-name' }, this.devName(mac)),
                 E('span', { class: 'wr-apps-device-mac' }, mac.toUpperCase()),
                 live ? E('span', { class: 'wr-app-live', title: _('In use') }, '') : null,
+                cur
+                    ? E('span', { class: 'wr-apps-device-cur', title: _('In use') }, [
+                          ai.appIcon(cur.id, cur.name),
+                          E('span', {}, cur.name),
+                      ])
+                    : null,
                 E(
                     'span',
                     { class: 'wr-apps-device-meta' },
@@ -939,6 +1012,14 @@ return view.extend({
             },
         });
         used.checked = !!this.onlyUsed;
+        var allCb = E('input', {
+            type: 'checkbox',
+            change: function (ev) {
+                self.showAllDevices = ev.target.checked;
+                self.renderBody();
+            },
+        });
+        allCb.checked = !!this.showAllDevices;
         var blocked = E('input', {
             type: 'checkbox',
             change: function (ev) {
@@ -950,6 +1031,7 @@ return view.extend({
         return E('div', { class: 'wr-toolbar wr-apps-toolbar' }, [
             search,
             cat,
+            E('label', { class: 'wr-apps-toggle' }, [allCb, ' ' + _('All devices')]),
             E('label', { class: 'wr-apps-toggle' }, [used, ' ' + _('Only used')]),
             E('label', { class: 'wr-apps-toggle' }, [blocked, ' ' + _('Only blocked')]),
             E(
@@ -1063,7 +1145,13 @@ return view.extend({
             ]);
             return;
         }
-        var devices = this.deviceList()
+        var allDevices = this.deviceList();
+        // 默认只展示已识别出应用的设备；搜索时放开限制以便找到任意终端。
+        var visible =
+            this.showAllDevices || this.search
+                ? allDevices
+                : allDevices.filter(this.isRecognized, this);
+        var devices = visible
             .map(L.bind(this.deviceCard, this))
             .filter(function (x) {
                 return x != null;
@@ -1075,6 +1163,7 @@ return view.extend({
             ]),
             this.controlCard(),
             this.summaryCards(),
+            this.activeAppsPanel(),
             E('div', { class: 'wr-apps-grid' }, [
                 this.rankingPanel(),
                 this.devicesPanel(),
@@ -1082,7 +1171,15 @@ return view.extend({
             this.toolbar(),
             devices.length
                 ? E('div', { class: 'wr-apps-devices' }, devices)
-                : E('div', { class: 'wr-empty' }, _('No app usage yet')),
+                : E(
+                      'div',
+                      { class: 'wr-empty' },
+                      this.showAllDevices
+                          ? _('No devices')
+                          : _(
+                                'No recognized devices yet. Turn on "All devices" to show every client.',
+                            ),
+                  ),
             E(
                 'div',
                 { class: 'wr-appctl-tip' },

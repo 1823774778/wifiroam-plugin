@@ -1451,3 +1451,27 @@ msgstr "下载"
 
 msgid "Website"
 msgstr "常用网站"
+
+msgid "All devices"
+msgstr "全部设备"
+
+msgid "In use now"
+msgstr "正在使用"
+
+msgid "Active in the last 90 seconds"
+msgstr "最近 90 秒有活动"
+
+msgid "No app activity in the last 90 seconds"
+msgstr "最近 90 秒没有应用活动"
+
+msgid "Active apps"
+msgstr "活跃应用"
+
+msgid "Recognized in this period"
+msgstr "本时段已识别"
+
+msgid "%d devices"
+msgstr "%d 台设备"
+
+msgid "No recognized devices yet. Turn on \"All devices\" to show every client."
+msgstr "暂未识别到设备。打开“全部设备”可显示所有终端。"

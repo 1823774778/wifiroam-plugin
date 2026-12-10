@@ -1902,6 +1902,44 @@ input.wr-switch-input:checked {
     flex-wrap: wrap;
     gap: 0.4em;
 }
+.wr-apps-live-grid {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5em;
+}
+.wr-apps-live-chip {
+    align-items: center;
+    background: var(--wr-bg);
+    border: 1px solid var(--wr-border);
+    border-radius: 999px;
+    display: inline-flex;
+    gap: 0.4em;
+    max-width: 100%;
+    padding: 0.3em 0.7em;
+}
+.wr-apps-live-name {
+    color: var(--wr-text-strong);
+    font-size: 0.88em;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.wr-apps-live-meta {
+    color: var(--wr-muted);
+    font-size: 0.78em;
+    white-space: nowrap;
+}
+.wr-apps-device-cur {
+    align-items: center;
+    color: var(--wr-text);
+    display: inline-flex;
+    font-size: 0.86em;
+    gap: 0.3em;
+    max-width: 12em;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
 @media (max-width: 900px) {
     .wr-apps-grid {
         grid-template-columns: minmax(0, 1fr);
