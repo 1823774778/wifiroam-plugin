@@ -102,7 +102,7 @@ var APP_NAME_ICONS = {
     '原神': 'mihoyo',
     '酷狗': 'kugou',
 };
-function appIcon(id, name) {
+function appIcon(id, name, size) {
     var file = APP_ICONS[id];
     if (!file && name) {
         for (var n in APP_NAME_ICONS)
@@ -112,14 +112,16 @@ function appIcon(id, name) {
             }
     }
     if (!file) return null;
+    var px = size || 18;
     return E('img', {
         class: 'wr-app-ico',
         src: L.resource('wifiroam/apps/' + file + '.png'),
         alt: '',
         'aria-hidden': 'true',
         style:
-            'width:18px;height:18px;border-radius:4px;object-fit:contain;' +
-            'flex:0 0 18px;display:inline-block;vertical-align:middle',
+            'width:' + px + 'px;height:' + px + 'px;border-radius:' +
+            (px >= 22 ? 6 : 4) + 'px;object-fit:contain;' +
+            'flex:0 0 ' + px + 'px;display:inline-block;vertical-align:middle',
     });
 }
 function appCell(id, name, live) {

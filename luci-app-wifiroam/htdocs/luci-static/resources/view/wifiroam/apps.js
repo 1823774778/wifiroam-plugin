@@ -9,7 +9,7 @@
 var SVGNS = 'http://www.w3.org/2000/svg';
 // 与 common.js 的 CSS_VER 保持一致：页面自己带版本号，避免 common.js
 // 被浏览器缓存时仍引用旧样式（新布局会退化成整列堆叠）。
-var APP_CSS_VER = '20261210d';
+var APP_CSS_VER = '20261210e';
 function svgNode(tag, attrs) {
     var n = document.createElementNS(SVGNS, tag);
     Object.keys(attrs || {}).forEach(function (k) {
@@ -889,45 +889,38 @@ return view.extend({
         var cur = this.currentAppOf(mac);
         var name = this.devName(mac);
         var letter = (name || '?').trim().charAt(0).toUpperCase();
+        var ico = cur ? ai.appIcon(cur.id, cur.name, 24) : null;
+        var lead = ico || E('span', { class: 'wr-apps-avatar' }, letter);
+        var title =
+            name +
+            (cur ? ' · ' + cur.name : '') +
+            (t.blocked ? ' · ' + _('%d blocked').format(t.blocked) : '');
         return E(
             'div',
             {
                 class: 'wr-apps-tile' + (t.blocked ? ' has-block' : ''),
-                title: name,
+                title: title,
                 click: function () {
                     self.openDevice(mac);
                 },
             },
             [
-                E('div', { class: 'wr-apps-tile-top' }, [
-                    E('span', { class: 'wr-apps-avatar' }, letter),
-                    E('div', { class: 'wr-apps-tile-id' }, [
-                        E('div', { class: 'wr-apps-tile-name' }, name),
-                        E('div', { class: 'wr-apps-tile-mac' }, mac.toUpperCase()),
-                    ]),
-                    t.blocked
-                        ? E(
-                              'span',
-                              { class: 'wr-badge wr-badge-off' },
-                              _('%d blocked').format(t.blocked),
-                          )
-                        : null,
+                E('span', { class: 'wr-apps-tile-icon' }, [lead]),
+                E('span', { class: 'wr-apps-tile-body' }, [
+                    E('span', { class: 'wr-apps-tile-name' }, cur ? cur.name : name),
+                    E(
+                        'span',
+                        { class: 'wr-apps-tile-dev' },
+                        cur ? name : _('No app activity'),
+                    ),
                 ]),
-                cur
-                    ? E('div', { class: 'wr-apps-tile-cur' }, [
-                          ai.appIcon(cur.id, cur.name),
-                          E('span', {}, cur.name),
-                      ])
-                    : E(
-                          'div',
-                          { class: 'wr-apps-tile-cur wr-muted' },
-                          _('No app activity'),
-                      ),
-                E('div', { class: 'wr-apps-tile-meta' }, [
-                    E('span', {}, wr.fmtDur(t.dur)),
-                    E('span', { class: 'wr-apps-tile-sep' }, '·'),
-                    E('span', {}, wr.fmtBytes(t.traffic)),
-                ]),
+                t.blocked
+                    ? E('span', {
+                          class: 'wr-apps-tile-dot',
+                          title: _('%d blocked').format(t.blocked),
+                      })
+                    : null,
+                E('span', { class: 'wr-apps-tile-dur' }, wr.fmtDur(cur ? cur.dur : t.dur)),
             ],
         );
     },
