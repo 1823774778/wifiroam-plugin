@@ -1499,3 +1499,39 @@ msgstr "应用管控已开启。精准模式和 DNS 重定向可提高识别率�
 
 msgid "Turn on app control to collect app usage. Precise mode is recommended."
 msgstr "开启应用管控后才会采集应用使用数据，建议同时开启精准模式。"
+
+msgid "Overview"
+msgstr "概览"
+
+msgid "Devices"
+msgstr "设备"
+
+msgid "%d recognized"
+msgstr "已识别 %d 台"
+
+msgid "Search app"
+msgstr "搜索应用"
+
+msgid "All apps"
+msgstr "全部应用"
+
+msgid "Blocked apps"
+msgstr "已封禁应用"
+
+msgid "Go to Advanced Settings"
+msgstr "前往高级设置"
+
+msgid "Precise and Strict mode are configured in Advanced Settings."
+msgstr "精准模式与严格模式请在高级设置中配置。"
+
+msgid "Enable app control to start collecting usage."
+msgstr "开启应用管控后开始采集使用数据。"
+
+msgid "No app activity"
+msgstr "暂无应用活动"
+
+msgid "App control is enabled. Turn on Precise mode in Advanced Settings for better recognition; data usually appears within 1-2 minutes."
+msgstr "应用管控已开启。建议在高级设置中开启精准模式以提高识别率，通常 1–2 分钟内出现数据。"
+
+msgid "Turn on app control to collect app usage. Precise mode can be enabled in Advanced Settings."
+msgstr "开启应用管控后才会采集应用使用数据，精准模式可在高级设置中开启。"

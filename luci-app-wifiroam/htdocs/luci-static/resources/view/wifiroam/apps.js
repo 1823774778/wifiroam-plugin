@@ -40,10 +40,15 @@ return view.extend({
     metric: 'time',
     search: '',
     category: '',
-    onlyUsed: true,
-    onlyBlocked: false,
     showAllDevices: false,
-    expanded: {},
+    modalMac: null,
+    modalEl: null,
+    modalPanel: null,
+    modalAll: false,
+    modalSearch: '',
+    modalCat: '',
+    _modalKey: null,
+    _modalFocus: false,
     saving: 0,
     reqSeq: 0,
     bodyEl: null,
@@ -564,7 +569,9 @@ return view.extend({
     hasFocus: function () {
         var box = document.getElementById('wr-apps');
         var el = document.activeElement;
-        return !!(box && el && box.contains(el) && /^(INPUT|SELECT|TEXTAREA)$/.test(el.tagName));
+        if (!el || !/^(INPUT|SELECT|TEXTAREA)$/.test(el.tagName)) return false;
+        if (box && box.contains(el)) return true;
+        return !!(this.modalEl && this.modalEl.contains(el));
     },
     refresh: function () {
         var seq = ++this.reqSeq;
@@ -638,7 +645,14 @@ return view.extend({
             }),
         );
     },
-    summaryCards: function () {
+    periodLabel: function () {
+        return this.period === 'week'
+            ? _('Last 7 days')
+            : this.period === 'yesterday'
+              ? _('Yesterday')
+              : _('Today');
+    },
+    overviewCard: function () {
         var self = this;
         var dur = 0;
         var bytes = 0;
@@ -653,18 +667,34 @@ return view.extend({
                 if (a.dur > 0 || a.bytes > 0) appSet[a.id] = true;
             });
         });
-        function card(label, value, hint) {
-            return E('div', { class: 'wr-apps-card' }, [
-                E('div', { class: 'wr-apps-cap' }, label),
-                E('div', { class: 'wr-apps-value' }, value),
-                hint ? E('div', { class: 'wr-apps-hint' }, hint) : null,
+        function tile(tone, label, value, hint) {
+            return E('div', { class: 'wr-apps-stat tone-' + tone }, [
+                E('div', { class: 'wr-apps-stat-label' }, label),
+                E('div', { class: 'wr-apps-stat-value' }, value),
+                E('div', { class: 'wr-apps-stat-hint' }, hint),
             ]);
         }
-        return E('div', { class: 'wr-apps-summary' }, [
-            card(_('App usage time'), wr.fmtDur(dur), _('Identified apps')),
-            card(_('Traffic'), wr.fmtBytes(bytes), _('Total network traffic')),
-            card(_('Active devices'), '' + active, _('With app usage in this period')),
-            card(_('Active apps'), '' + Object.keys(appSet).length, _('Recognized in this period')),
+        return E('div', { class: 'wr-apps-panel wr-apps-overview-card' }, [
+            E('div', { class: 'wr-apps-panel-head' }, [
+                E('h3', {}, _('Overview')),
+                E('span', { class: 'wr-hint' }, this.periodLabel()),
+            ]),
+            E('div', { class: 'wr-apps-stat-grid' }, [
+                tile('blue', _('App usage time'), wr.fmtDur(dur), _('Identified apps')),
+                tile('green', _('Traffic'), wr.fmtBytes(bytes), _('Total network traffic')),
+                tile(
+                    'orange',
+                    _('Active devices'),
+                    '' + active,
+                    _('With app usage in this period'),
+                ),
+                tile(
+                    'purple',
+                    _('Active apps'),
+                    '' + Object.keys(appSet).length,
+                    _('Recognized in this period'),
+                ),
+            ]),
         ]);
     },
     // 当前正在使用的应用（90 秒内有流量），按使用时长聚合到应用维度。
@@ -759,10 +789,7 @@ return view.extend({
                 {
                     class: 'wr-apps-rank-row wr-apps-rank-dev',
                     click: function () {
-                        self.expanded[d.mac] = true;
-                        self.renderBody();
-                        var el = document.getElementById('wr-apps-dev-' + d.mac);
-                        if (el) el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+                        self.openDevice(d.mac);
                     },
                 },
                 [
@@ -823,168 +850,91 @@ return view.extend({
             ctl,
         ]);
     },
-    deviceCard: function (mac) {
-        var self = this;
-        var t = this.deviceTotals(mac);
-        var apps = this.deviceApps(mac);
-        var open = !!this.expanded[mac];
+    currentAppOf: function (mac) {
         var now = Math.floor(Date.now() / 1000);
-        var live = t.last && now - t.last < 90;
         var cur = null;
-        apps.forEach(function (a) {
+        this.deviceApps(mac).forEach(function (a) {
             if (a.last && now - a.last < 90 && (!cur || a.last > cur.last)) cur = a;
         });
-        // 取消「仅看已用」、按分类筛选或搜索时，展示 cfg 中的全部应用，
-        // 未进入常用跟踪列表的应用也能在这里直接封禁。
-        var pool =
-            !this.onlyUsed || this.search || this.category
-                ? this.deviceApps(mac, true)
-                : apps;
-        var filtered = pool.filter(function (a) {
-            if (self.onlyBlocked && !a.blocked) return false;
-            if (self.onlyUsed && a.dur <= 0 && a.bytes <= 0 && !a.blocked) return false;
-            if (self.category && a.cat !== self.category) return false;
-            if (self.search) {
-                var q = self.search.toLowerCase();
-                var hit =
-                    a.name.toLowerCase().indexOf(q) >= 0 ||
-                    a.id.toLowerCase().indexOf(q) >= 0 ||
-                    self.devName(mac).toLowerCase().indexOf(q) >= 0 ||
-                    mac.toLowerCase().indexOf(q) >= 0;
-                if (!hit) return false;
-            }
-            return true;
-        });
-        if (self.onlyUsed && !filtered.length && !t.blocked && t.traffic <= 0) return null;
-        if (self.onlyBlocked && !filtered.length) return null;
-        if (self.search && !filtered.length) {
-            var q = self.search.toLowerCase();
-            if (
-                self.devName(mac).toLowerCase().indexOf(q) < 0 &&
-                mac.toLowerCase().indexOf(q) < 0
-            )
-                return null;
-        }
-        var topNames = apps
-            .slice()
-            .sort(function (a, b) {
-                return b.dur - a.dur;
-            })
-            .slice(0, 3)
-            .map(function (a) {
-                return a.name;
+        return cur;
+    },
+    deviceMatches: function (mac) {
+        var self = this;
+        var q = (this.search || '').toLowerCase();
+        if (this.category) {
+            var hasCat = this.deviceApps(mac).some(function (a) {
+                return a.cat === self.category;
             });
-        var head = E(
+            if (!hasCat) return false;
+        }
+        if (!q) return true;
+        if (
+            this.devName(mac).toLowerCase().indexOf(q) >= 0 ||
+            mac.toLowerCase().indexOf(q) >= 0
+        )
+            return true;
+        return this.deviceApps(mac).some(function (a) {
+            return (
+                a.name.toLowerCase().indexOf(q) >= 0 ||
+                a.id.toLowerCase().indexOf(q) >= 0
+            );
+        });
+    },
+    deviceTile: function (mac) {
+        var self = this;
+        var t = this.deviceTotals(mac);
+        var cur = this.currentAppOf(mac);
+        var name = this.devName(mac);
+        var letter = (name || '?').trim().charAt(0).toUpperCase();
+        return E(
             'div',
             {
-                class: 'wr-apps-device-head',
-                click: function (ev) {
-                    if (ev.target && /^(SELECT|OPTION|BUTTON|INPUT|A)$/.test(ev.target.tagName))
-                        return;
-                    self.expanded[mac] = !open;
-                    self.renderBody();
+                class: 'wr-apps-tile' + (t.blocked ? ' has-block' : ''),
+                title: name,
+                click: function () {
+                    self.openDevice(mac);
                 },
             },
             [
-                E('span', { class: 'wr-apps-device-name' }, this.devName(mac)),
-                E('span', { class: 'wr-apps-device-mac' }, mac.toUpperCase()),
-                live ? E('span', { class: 'wr-app-live', title: _('In use') }, '') : null,
+                E('div', { class: 'wr-apps-tile-top' }, [
+                    E('span', { class: 'wr-apps-avatar' }, letter),
+                    E('div', { class: 'wr-apps-tile-id' }, [
+                        E('div', { class: 'wr-apps-tile-name' }, name),
+                        E('div', { class: 'wr-apps-tile-mac' }, mac.toUpperCase()),
+                    ]),
+                    t.blocked
+                        ? E(
+                              'span',
+                              { class: 'wr-badge wr-badge-off' },
+                              _('%d blocked').format(t.blocked),
+                          )
+                        : null,
+                ]),
                 cur
-                    ? E('span', { class: 'wr-apps-device-cur', title: _('In use') }, [
+                    ? E('div', { class: 'wr-apps-tile-cur' }, [
                           ai.appIcon(cur.id, cur.name),
                           E('span', {}, cur.name),
                       ])
-                    : null,
-                E(
-                    'span',
-                    { class: 'wr-apps-device-meta' },
-                    wr.fmtDur(t.dur) +
-                        ' · ' +
-                        wr.fmtBytes(t.traffic) +
-                        (t.online > 0 ? ' · ' + _('Online') + ' ' + wr.fmtDur(t.online) : ''),
-                ),
-                t.blocked
-                    ? E(
-                          'span',
-                          { class: 'wr-badge wr-badge-off' },
-                          _('%d blocked').format(t.blocked),
-                      )
-                    : null,
-                E('span', { class: 'wr-apps-chevron' }, open ? '▾' : '▸'),
+                    : E(
+                          'div',
+                          { class: 'wr-apps-tile-cur wr-muted' },
+                          _('No app activity'),
+                      ),
+                E('div', { class: 'wr-apps-tile-meta' }, [
+                    E('span', {}, wr.fmtDur(t.dur)),
+                    E('span', { class: 'wr-apps-tile-sep' }, '·'),
+                    E('span', {}, wr.fmtBytes(t.traffic)),
+                ]),
             ],
         );
-        var body = null;
-        if (open) {
-            var list = filtered.map(function (a) {
-                return self.appRow(mac, a);
-            });
-            var other = t.traffic - t.bytes;
-            body = E('div', { class: 'wr-apps-device-body' }, [
-                this.statsBlock(mac),
-                E('div', { class: 'wr-apps-device-actions' }, [
-                    this.ac.enabled
-                        ? E(
-                              'button',
-                              {
-                                  class: 'btn cbi-button',
-                                  click: function () {
-                                      self.bulkPolicy(mac, 'block');
-                                  },
-                              },
-                              _('Block all used'),
-                          )
-                        : null,
-                    this.ac.enabled && t.blocked
-                        ? E(
-                              'button',
-                              {
-                                  class: 'btn cbi-button',
-                                  click: function () {
-                                      self.bulkPolicy(mac, 'allow');
-                                  },
-                              },
-                              _('Allow all blocked'),
-                          )
-                        : null,
-                    topNames.length
-                        ? E('span', { class: 'wr-hint' }, _('Top') + ': ' + topNames.join(', '))
-                        : null,
-                ]),
-                list.length
-                    ? E('div', { class: 'wr-apps-app-list' }, list)
-                    : E('div', { class: 'wr-muted' }, _('No app usage in this period')),
-                other >= 1024
-                    ? E('div', { class: 'wr-apps-app-row wr-apps-other' }, [
-                          E('div', { class: 'wr-app-cell' }, [
-                              E('span', { class: 'wr-app-name' }, _('Other apps')),
-                          ]),
-                          E('span', { class: 'wr-apps-tag' }, '-'),
-                          E('span', { class: 'wr-app-dur' }, '-'),
-                          E('span', { class: 'wr-app-dur' }, wr.fmtBytes(other)),
-                          E('span', { class: 'wr-muted' }, '-'),
-                      ])
-                    : null,
-                E('div', { class: 'wr-apps-sched' }, [this.scheduleBlock(mac)]),
-                E(
-                    'div',
-                    { class: 'wr-appctl-tip' },
-                    _('Identified by DNS lookups; encrypted DNS may bypass detection.'),
-                ),
-            ]);
-        }
-        return E(
-            'div',
-            { class: 'wr-apps-device' + (open ? ' open' : ''), id: 'wr-apps-dev-' + mac },
-            [head, body],
-        );
     },
-    toolbar: function () {
+    devicesFilterBar: function () {
         var self = this;
         var search = E('input', {
             type: 'text',
             class: 'cbi-input-text',
             placeholder: _('Search device / app'),
-            style: 'width:16em;max-width:100%',
+            style: 'width:14em;max-width:100%',
             value: this.search,
             input: function (ev) {
                 self.search = ev.target.value;
@@ -1015,14 +965,6 @@ return view.extend({
             ),
         );
         cat.value = this.category;
-        var used = E('input', {
-            type: 'checkbox',
-            change: function (ev) {
-                self.onlyUsed = ev.target.checked;
-                self.renderBody();
-            },
-        });
-        used.checked = !!this.onlyUsed;
         var allCb = E('input', {
             type: 'checkbox',
             change: function (ev) {
@@ -1031,20 +973,10 @@ return view.extend({
             },
         });
         allCb.checked = !!this.showAllDevices;
-        var blocked = E('input', {
-            type: 'checkbox',
-            change: function (ev) {
-                self.onlyBlocked = ev.target.checked;
-                self.renderBody();
-            },
-        });
-        blocked.checked = !!this.onlyBlocked;
-        return E('div', { class: 'wr-toolbar wr-apps-toolbar' }, [
+        return E('div', { class: 'wr-apps-devices-filters' }, [
             search,
             cat,
             E('label', { class: 'wr-apps-toggle' }, [allCb, ' ' + _('All devices')]),
-            E('label', { class: 'wr-apps-toggle' }, [used, ' ' + _('Only used')]),
-            E('label', { class: 'wr-apps-toggle' }, [blocked, ' ' + _('Only blocked')]),
             E(
                 'button',
                 {
@@ -1055,16 +987,297 @@ return view.extend({
                 },
                 _('Export CSV'),
             ),
-            E(
-                'button',
-                {
-                    class: 'btn cbi-button',
-                    click: function () {
-                        self.refresh();
-                    },
+        ]);
+    },
+    devicesGridCard: function () {
+        var all = this.deviceList();
+        var visible = (this.showAllDevices || this.search
+            ? all
+            : all.filter(this.isRecognized, this)
+        ).filter(this.deviceMatches, this);
+        var tiles = visible.map(this.deviceTile, this);
+        var recognized = all.filter(this.isRecognized, this).length;
+        return E('div', { class: 'wr-apps-panel wr-apps-devices-panel' }, [
+            E('div', { class: 'wr-apps-panel-head' }, [
+                E('h3', {}, _('Devices')),
+                E('span', { class: 'wr-hint' }, _('%d recognized').format(recognized)),
+            ]),
+            this.devicesFilterBar(),
+            tiles.length
+                ? E('div', { class: 'wr-apps-tile-grid' }, tiles)
+                : E(
+                      'div',
+                      { class: 'wr-empty' },
+                      this.showAllDevices
+                          ? _('No devices')
+                          : _(
+                                'No recognized devices yet. Turn on "All devices" to show every client.',
+                            ),
+                  ),
+        ]);
+    },
+    openDevice: function (mac) {
+        var self = this;
+        this.closeModal();
+        var body = E('div', { class: 'wr-apps-modal-body' });
+        var panel = E(
+            'div',
+            {
+                class: 'wr-apps-modal',
+                click: function (ev) {
+                    ev.stopPropagation();
                 },
-                _('Refresh'),
+            },
+            [body],
+        );
+        var overlay = E(
+            'div',
+            {
+                class: 'wr-apps-modal-overlay',
+                click: function (ev) {
+                    if (ev.target === overlay) self.closeModal();
+                },
+            },
+            [panel],
+        );
+        document.body.appendChild(overlay);
+        this.modalEl = overlay;
+        this.modalPanel = body;
+        this.modalMac = mac;
+        this.modalAll = false;
+        this.modalSearch = '';
+        this.modalCat = '';
+        this._modalKey = function (ev) {
+            if (ev.key === 'Escape') self.closeModal();
+        };
+        document.addEventListener('keydown', this._modalKey);
+        this.renderModal();
+    },
+    closeModal: function () {
+        if (this._modalKey) {
+            document.removeEventListener('keydown', this._modalKey);
+            this._modalKey = null;
+        }
+        if (this.modalEl && this.modalEl.parentNode)
+            this.modalEl.parentNode.removeChild(this.modalEl);
+        this.modalEl = null;
+        this.modalPanel = null;
+        this.modalMac = null;
+    },
+    renderModal: function () {
+        if (!this.modalMac || !this.modalPanel) return;
+        var mac = this.modalMac;
+        var exists = this.deviceList().some(function (m) {
+            return m === mac;
+        });
+        if (!exists) {
+            this.closeModal();
+            return;
+        }
+        // 轮询刷新时保留弹窗滚动位置，避免应用列表跳回顶部
+        var box = this.modalEl && this.modalEl.firstChild;
+        var top = box ? box.scrollTop || 0 : 0;
+        dom.content(this.modalPanel, this.modalContent(mac));
+        if (box) box.scrollTop = top;
+        if (this._modalFocus) {
+            this._modalFocus = false;
+            var el = document.getElementById('wr-apps-modal-search');
+            if (el) {
+                el.focus();
+                if (el.setSelectionRange) {
+                    var v = el.value;
+                    el.setSelectionRange(v.length, v.length);
+                }
+            }
+        }
+    },
+    statTile: function (tone, label, value, hint) {
+        return E('div', { class: 'wr-apps-stat tone-' + tone }, [
+            E('div', { class: 'wr-apps-stat-label' }, label),
+            E('div', { class: 'wr-apps-stat-value' }, value),
+            E('div', { class: 'wr-apps-stat-hint' }, hint),
+        ]);
+    },
+    modalContent: function (mac) {
+        var self = this;
+        var t = this.deviceTotals(mac);
+        var name = this.devName(mac);
+        var letter = (name || '?').trim().charAt(0).toUpperCase();
+        var cur = this.currentAppOf(mac);
+        var cats =
+            this.ac && this.ac.cats && this.ac.cats.length
+                ? this.ac.cats
+                : ai.CAT_ORDER.map(function (c) {
+                      return { key: c, name: ai.CAT_NAME[c] || c };
+                  });
+        var search = E('input', {
+            type: 'text',
+            id: 'wr-apps-modal-search',
+            class: 'cbi-input-text',
+            placeholder: _('Search app'),
+            style: 'width:12em;max-width:100%',
+            value: this.modalSearch,
+            input: function (ev) {
+                self.modalSearch = ev.target.value;
+                self._modalFocus = true;
+                self.renderModal();
+            },
+        });
+        var cat = E(
+            'select',
+            {
+                class: 'cbi-input-select',
+                change: function (ev) {
+                    self.modalCat = ev.target.value;
+                    self.renderModal();
+                },
+            },
+            [E('option', { value: '' }, _('All categories'))].concat(
+                cats.map(function (c) {
+                    return E('option', { value: c.key }, c.name || c.key);
+                }),
             ),
+        );
+        cat.value = this.modalCat;
+        var allCb = E('input', {
+            type: 'checkbox',
+            change: function (ev) {
+                self.modalAll = ev.target.checked;
+                self.renderModal();
+            },
+        });
+        allCb.checked = !!this.modalAll;
+        var apps = this.deviceApps(mac, this.modalAll);
+        var q = (this.modalSearch || '').toLowerCase();
+        var filtered = apps.filter(function (a) {
+            if (self.modalCat && a.cat !== self.modalCat) return false;
+            if (
+                q &&
+                a.name.toLowerCase().indexOf(q) < 0 &&
+                a.id.toLowerCase().indexOf(q) < 0
+            )
+                return false;
+            return true;
+        });
+        var rows = filtered.map(function (a) {
+            return self.appRow(mac, a);
+        });
+        var other = t.traffic - t.bytes;
+        return [
+            E('div', { class: 'wr-apps-modal-head' }, [
+                E('span', { class: 'wr-apps-avatar wr-apps-avatar-lg' }, letter),
+                E('div', { class: 'wr-apps-modal-id' }, [
+                    E('div', { class: 'wr-apps-modal-name' }, name),
+                    E('div', { class: 'wr-apps-modal-mac' }, mac.toUpperCase()),
+                ]),
+                cur
+                    ? E('span', { class: 'wr-apps-modal-cur' }, [
+                          ai.appIcon(cur.id, cur.name),
+                          E('span', {}, cur.name),
+                      ])
+                    : null,
+                E('span', { class: 'wr-apps-modal-spacer' }),
+                E(
+                    'button',
+                    {
+                        class: 'wr-apps-modal-close',
+                        title: _('Close'),
+                        click: function () {
+                            self.closeModal();
+                        },
+                    },
+                    '×',
+                ),
+            ]),
+            E('div', { class: 'wr-apps-modal-content' }, [
+                E('div', { class: 'wr-apps-stat-grid wr-apps-modal-stats' }, [
+                    this.statTile(
+                        'blue',
+                        _('App usage time'),
+                        wr.fmtDur(t.dur),
+                        _('Identified apps'),
+                    ),
+                    this.statTile(
+                        'green',
+                        _('Traffic'),
+                        wr.fmtBytes(t.traffic),
+                        _('Total network traffic'),
+                    ),
+                    this.statTile('orange', _('Online'), wr.fmtDur(t.online), _('Online time')),
+                    this.statTile('purple', _('Blocked'), '' + t.blocked, _('Blocked apps')),
+                ]),
+                this.statsBlock(mac),
+                E('div', { class: 'wr-apps-device-actions' }, [
+                    this.ac.enabled
+                        ? E(
+                              'button',
+                              {
+                                  class: 'btn cbi-button',
+                                  click: function () {
+                                      self.bulkPolicy(mac, 'block');
+                                  },
+                              },
+                              _('Block all used'),
+                          )
+                        : null,
+                    this.ac.enabled && t.blocked
+                        ? E(
+                              'button',
+                              {
+                                  class: 'btn cbi-button',
+                                  click: function () {
+                                      self.bulkPolicy(mac, 'allow');
+                                  },
+                              },
+                              _('Allow all blocked'),
+                          )
+                        : null,
+                ]),
+                E('div', { class: 'wr-apps-modal-filters' }, [
+                    search,
+                    cat,
+                    E('label', { class: 'wr-apps-toggle' }, [allCb, ' ' + _('All apps')]),
+                ]),
+                rows.length
+                    ? E('div', { class: 'wr-apps-app-list wr-apps-modal-apps' }, rows)
+                    : E('div', { class: 'wr-muted' }, _('No app usage in this period')),
+                other >= 1024
+                    ? E('div', { class: 'wr-apps-app-row wr-apps-other' }, [
+                          E('div', { class: 'wr-app-cell' }, [
+                              E('span', { class: 'wr-app-name' }, _('Other apps')),
+                          ]),
+                          E('span', { class: 'wr-apps-tag' }, '-'),
+                          E('span', { class: 'wr-app-dur' }, '-'),
+                          E('span', { class: 'wr-app-dur' }, wr.fmtBytes(other)),
+                          E('span', { class: 'wr-muted' }, '-'),
+                      ])
+                    : null,
+                E('div', { class: 'wr-apps-sched' }, [this.scheduleBlock(mac)]),
+                E(
+                    'div',
+                    { class: 'wr-appctl-tip' },
+                    _('Identified by DNS lookups; encrypted DNS may bypass detection.'),
+                ),
+            ]),
+        ];
+    },
+    pageHeader: function () {
+        var self = this;
+        return E('div', { class: 'wr-apps-head' }, [
+            this.tabs(),
+            E('div', { class: 'wr-apps-head-right' }, [
+                E('span', { class: 'wr-hint' }, _('Auto refresh every 15s')),
+                E(
+                    'button',
+                    {
+                        class: 'btn cbi-button wr-apps-refresh',
+                        click: function () {
+                            self.refresh();
+                        },
+                    },
+                    _('Refresh'),
+                ),
+            ]),
         ]);
     },
     controlCard: function () {
@@ -1085,7 +1298,17 @@ return view.extend({
                 ' ' + label,
             ]);
         }
-        return E('div', { class: 'wr-apps-panel wr-apps-control' }, [
+        function modeRow(label, on) {
+            return E('div', { class: 'wr-apps-mode-row' }, [
+                E('span', { class: 'wr-apps-mode-name' }, label),
+                E(
+                    'span',
+                    { class: 'wr-apps-mode-state ' + (on ? 'on' : 'off') },
+                    on ? _('Enabled') : _('Disabled'),
+                ),
+            ]);
+        }
+        return E('div', { class: 'wr-apps-panel wr-apps-side-card wr-apps-control' }, [
             E('div', { class: 'wr-apps-panel-head' }, [
                 E('h3', {}, _('App Usage & Access Control')),
                 toggle(
@@ -1093,57 +1316,44 @@ return view.extend({
                     !!ac.enabled,
                     false,
                     function (on) {
-                        // 首次开启时同步启用精准模式，否则终端自带 DNS 会绕过识别
-                        self.saveAppctl({ enabled: on, enhanced: on ? true : ac.enhanced });
+                        self.saveAppctl({ enabled: on });
                     },
                     _('Collect app usage and enforce per-device rules'),
                 ),
             ]),
-            E('div', { class: 'wr-apps-controls' }, [
-                toggle(
-                    _('Precise mode'),
-                    ac.enhanced === true,
-                    false,
-                    function (on) {
-                        self.saveAppctl({ enhanced: on });
-                    },
-                    _('Redirect client DNS and suspend hardware offload for accurate recognition'),
-                ),
-                toggle(
-                    _('Strict mode'),
-                    ac.strict === true,
-                    false,
-                    function (on) {
-                        self.saveAppctl({ strict: on });
-                    },
-                    _('Also block DoT/DoH and QUIC for devices with blocked apps'),
-                ),
-                ac.enabled && !ac.enhanced
-                    ? E(
-                          'span',
-                          { class: 'wr-apps-warn' },
-                          _('Turn on Precise mode for reliable app recognition'),
-                      )
-                    : null,
-                E(
-                    'a',
-                    { href: '#/admin/mesh/management/advanced' },
-                    _('Advanced Settings'),
-                ),
-                E(
-                    'span',
-                    { class: 'wr-hint' },
-                    _('Tracking %d of %d apps').format(
-                        (ac.cfg && ac.cfg.tracked) || 0,
-                        (ac.cfg && ac.cfg.apps) || 0,
-                    ),
-                ),
-                E(
-                    'span',
-                    { class: 'wr-hint' },
-                    _('Changes apply immediately; DNS may restart briefly.'),
-                ),
+            E('div', { class: 'wr-apps-mode-list' }, [
+                modeRow(_('Precise mode'), ac.enhanced === true),
+                modeRow(_('Strict mode'), ac.strict === true),
             ]),
+            E(
+                'div',
+                { class: 'wr-apps-mode-tip' },
+                _('Precise and Strict mode are configured in Advanced Settings.'),
+            ),
+            E(
+                'a',
+                { class: 'wr-apps-link', href: '#/admin/mesh/management/advanced' },
+                _('Go to Advanced Settings'),
+            ),
+            E(
+                'div',
+                { class: 'wr-hint' },
+                _('Tracking %d of %d apps').format(
+                    (ac.cfg && ac.cfg.tracked) || 0,
+                    (ac.cfg && ac.cfg.apps) || 0,
+                ),
+            ),
+            ac.enabled
+                ? E(
+                      'div',
+                      { class: 'wr-hint' },
+                      _('Changes apply immediately; DNS may restart briefly.'),
+                  )
+                : E(
+                      'div',
+                      { class: 'wr-apps-warn' },
+                      _('Enable app control to start collecting usage.'),
+                  ),
         ]);
     },
     guideCard: function () {
@@ -1158,7 +1368,7 @@ return view.extend({
                     {
                         class: 'btn cbi-button-positive',
                         click: function () {
-                            self.saveAppctl({ enabled: true, enhanced: true });
+                            self.saveAppctl({ enabled: true });
                         },
                     },
                     _('Enable now'),
@@ -1190,9 +1400,11 @@ return view.extend({
                 { class: 'wr-hint' },
                 on
                     ? _(
-                          'App control is enabled. Precise mode and DNS redirection improve recognition; data usually appears within 1-2 minutes.',
+                          'App control is enabled. Turn on Precise mode in Advanced Settings for better recognition; data usually appears within 1-2 minutes.',
                       )
-                    : _('Turn on app control to collect app usage. Precise mode is recommended.'),
+                    : _(
+                          'Turn on app control to collect app usage. Precise mode can be enabled in Advanced Settings.',
+                      ),
             ),
             E('div', { class: 'wr-apps-guide-actions' }, actions),
         ]);
@@ -1201,6 +1413,7 @@ return view.extend({
         if (!this.bodyEl) return;
         var ac = this.ac;
         if (!ac) {
+            this.closeModal();
             dom.content(this.bodyEl, [
                 E(
                     'div',
@@ -1211,6 +1424,7 @@ return view.extend({
             return;
         }
         if (!ac.ok) {
+            this.closeModal();
             dom.content(this.bodyEl, [
                 E(
                     'div',
@@ -1224,50 +1438,31 @@ return view.extend({
         }
         // 还没有任何识别数据时，只显示开关和引导，避免整页空面板
         if (!Object.keys(ac.stats || {}).length) {
+            this.closeModal();
             dom.content(this.bodyEl, [this.controlCard(), this.guideCard()]);
             return;
         }
-        var allDevices = this.deviceList();
-        // 默认只展示已识别出应用的设备；搜索时放开限制以便找到任意终端。
-        var visible =
-            this.showAllDevices || this.search
-                ? allDevices
-                : allDevices.filter(this.isRecognized, this);
-        var devices = visible
-            .map(L.bind(this.deviceCard, this))
-            .filter(function (x) {
-                return x != null;
-            });
         dom.content(this.bodyEl, [
-            E('div', { class: 'wr-toolbar' }, [
-                this.tabs(),
-                E('span', { class: 'wr-hint' }, _('Auto refresh every 15s')),
+            this.pageHeader(),
+            E('div', { class: 'wr-apps-dashboard' }, [
+                E('div', { class: 'wr-apps-col' }, [
+                    this.overviewCard(),
+                    this.rankingPanel(),
+                ]),
+                E('div', { class: 'wr-apps-col' }, [
+                    this.controlCard(),
+                    this.activeApps().length ? this.activeAppsPanel() : null,
+                    this.devicesPanel(),
+                ]),
             ]),
-            this.controlCard(),
-            this.summaryCards(),
-            this.activeApps().length ? this.activeAppsPanel() : null,
-            E('div', { class: 'wr-apps-grid' }, [
-                this.rankingPanel(),
-                this.devicesPanel(),
-            ]),
-            this.toolbar(),
-            devices.length
-                ? E('div', { class: 'wr-apps-devices' }, devices)
-                : E(
-                      'div',
-                      { class: 'wr-empty' },
-                      this.showAllDevices
-                          ? _('No devices')
-                          : _(
-                                'No recognized devices yet. Turn on "All devices" to show every client.',
-                            ),
-                  ),
+            this.devicesGridCard(),
             E(
                 'div',
                 { class: 'wr-appctl-tip' },
                 _('Usage is counted only while app control is enabled.'),
             ),
         ]);
+        this.renderModal();
         if (this._focusSearch && this._searchEl && this._searchEl.focus) {
             this._focusSearch = false;
             this._searchEl.focus();
