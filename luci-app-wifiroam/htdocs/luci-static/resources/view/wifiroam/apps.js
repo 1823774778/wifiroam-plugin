@@ -9,7 +9,7 @@
 var SVGNS = 'http://www.w3.org/2000/svg';
 // 与 common.js 的 CSS_VER 保持一致：页面自己带版本号，避免 common.js
 // 被浏览器缓存时仍引用旧样式（新布局会退化成整列堆叠）。
-var APP_CSS_VER = '20261210g';
+var APP_CSS_VER = '20261210h';
 function svgNode(tag, attrs) {
     var n = document.createElementNS(SVGNS, tag);
     Object.keys(attrs || {}).forEach(function (k) {
@@ -56,6 +56,21 @@ var CAT_FALLBACK = ['#5c6bc0', '#26a69a', '#ec407a', '#7e57c2', '#66bb6a', '#ffa
 function catColor(key, idx) {
     return CAT_COLORS[key] || CAT_FALLBACK[idx % CAT_FALLBACK.length];
 }
+function schedDays(rule) {
+    var v = rule && rule.weekdays;
+    var raw = [];
+    if (Array.isArray(v)) raw = v;
+    else if (v != null && v !== '') raw = String(v).split(/\s+/);
+    var out = [];
+    raw.forEach(function (x) {
+        var d = parseInt(x, 10);
+        if (d >= 1 && d <= 7 && out.indexOf(d) < 0) out.push(d);
+    });
+    if (!out.length) out = [1, 2, 3, 4, 5, 6, 7];
+    return out.sort(function (a, b) {
+        return a - b;
+    });
+}
 
 return view.extend({
     ac: null,
@@ -75,6 +90,12 @@ return view.extend({
     modalAll: false,
     modalSearch: '',
     modalCat: '',
+    modalPage: 1,
+    modalPageSize: 8,
+    schedScope: 'global',
+    schedSel: [],
+    schedPickEl: null,
+    schedPickSearch: '',
     _modalKey: null,
     _modalFocus: false,
     saving: 0,
@@ -223,93 +244,269 @@ return view.extend({
             chart,
         ]);
     },
-    banRule: function (mac) {
-        var rule = null;
-        ((this.ban && this.ban.items) || []).forEach(function (b) {
-            if (keyOf(b.mac || b) === mac) rule = b;
-        });
-        return rule;
+    schedRule: function (mac) {
+        var items = (this.ban && this.ban.items) || [];
+        for (var i = 0; i < items.length; i++)
+            if ((items[i].mac || '') === mac) return items[i];
+        return null;
     },
-    scheduleBlock: function (mac) {
+    schedCurrentRule: function () {
+        if (this.schedScope !== 'devices') return this.schedRule('*');
+        var sel = this.schedSel || [];
+        for (var i = 0; i < sel.length; i++) {
+            var r = this.schedRule(sel[i]);
+            if (r) return r;
+        }
+        return null;
+    },
+    saveSched: function (timeOn, timeOff, wd, btn) {
         var self = this;
-        var ok = !!(this.ban && this.ban.ok);
-        var btn = E(
-            'button',
-            { class: 'btn cbi-button-positive', disabled: true },
-            _('Save'),
-        );
-        var ctl = wr.scheduleControls({
-            mac: mac,
-            loading: !ok,
-            enabled: ok && this.ban.enabled !== false,
-            onEnable: function (on) {
-                if (!ok) return;
-                ctl.setBusy(true);
-                btn.disabled = true;
-                wr.call('set_ban', { enabled: on })
-                    .then(function (res) {
-                        if (res && res.ok)
-                            wr.notify('success', on ? _('Enabled') : _('Disabled'));
-                        else
-                            wr.notify(
-                                'danger',
-                                _('Failed') + ': ' + ((res && res.error) || _('unknown')),
-                            );
-                        return self.refresh().then(function () {
-                            self.renderBody();
-                        });
+        var days = wd.value();
+        if (!days.length) {
+            wr.notify('danger', _('Select at least one day'));
+            return Promise.resolve();
+        }
+        var target;
+        if (this.schedScope === 'devices') {
+            if (!this.schedSel.length) {
+                wr.notify('danger', _('Select at least one device'));
+                return Promise.resolve();
+            }
+            target = this.schedSel.map(function (mac) {
+                return { mac: mac, name: self.devName(mac) };
+            });
+        } else {
+            target = [{ mac: '*', name: '' }];
+        }
+        var timeon = timeOn.value || '22:00';
+        var timeoff = timeOff.value || '07:00';
+        var fail = null;
+        wr.setBusy(btn, true, _('Saving...'));
+        var chain = Promise.resolve();
+        target.forEach(function (t) {
+            chain = chain.then(function () {
+                return wr
+                    .call('ban_set', {
+                        mac: t.mac,
+                        name: t.name,
+                        timeon: timeon,
+                        timeoff: timeoff,
+                        weekdays: days.join(' '),
                     })
-                    .catch(function () {
-                        wr.notify('danger', _('Failed') + ': ' + _('request rejected'));
-                        return self.refresh().then(function () {
-                            self.renderBody();
-                        });
+                    .then(function (res) {
+                        if (!res || !res.ok) fail = res;
                     });
+            });
+        });
+        return chain
+            .then(function () {
+                wr.setBusy(btn, false);
+                if (fail)
+                    wr.notify(
+                        'danger',
+                        _('Failed') + ': ' + ((fail && fail.error) || _('unknown')),
+                    );
+                else wr.notify('success', _('Saved'));
+                return self.refresh().then(function () {
+                    self.renderBody();
+                });
+            })
+            .catch(function () {
+                wr.setBusy(btn, false);
+                wr.notify('danger', _('Failed') + ': ' + _('request rejected'));
+                return self.refresh().then(function () {
+                    self.renderBody();
+                });
+            });
+    },
+    deleteSched: function (mac, btn) {
+        var self = this;
+        if (!window.confirm(_('Delete this schedule?'))) return;
+        wr.setBusy(btn, true, _('Deleting...'));
+        wr.call('ban_del', { mac: mac })
+            .then(function (res) {
+                wr.setBusy(btn, false);
+                if (res && res.ok) wr.notify('success', _('Deleted'));
+                else
+                    wr.notify(
+                        'danger',
+                        _('Failed') + ': ' + ((res && res.error) || _('unknown')),
+                    );
+                return self.refresh().then(function () {
+                    self.renderBody();
+                });
+            })
+            .catch(function () {
+                wr.setBusy(btn, false);
+                wr.notify('danger', _('Failed') + ': ' + _('request rejected'));
+                return self.refresh().then(function () {
+                    self.renderBody();
+                });
+            });
+    },
+    closeSchedPicker: function () {
+        if (this.schedPickEl && this.schedPickEl.parentNode)
+            this.schedPickEl.parentNode.removeChild(this.schedPickEl);
+        this.schedPickEl = null;
+    },
+    openSchedPicker: function () {
+        var self = this;
+        this.closeSchedPicker();
+        var temp = {};
+        (this.schedSel || []).forEach(function (m) {
+            temp[m] = true;
+        });
+        var search = E('input', {
+            type: 'text',
+            class: 'cbi-input-text',
+            placeholder: _('Search device'),
+            value: this.schedPickSearch || '',
+            input: function (ev) {
+                self.schedPickSearch = ev.target.value;
+                renderList();
             },
         });
-        if (!ok) {
-            ctl.setBusy(true);
-            ctl.setStatus('', _('Configure on the main AP'));
-        } else {
-            var rule = this.banRule(mac);
-            if (rule) ctl.load(rule);
-            else {
-                ctl.clear();
-                ctl.setStatus('', _('No rule yet'));
-            }
-            btn.disabled = false;
+        var listEl = E('div', { class: 'wr-apps-pick-list' });
+        var countEl = E('span', { class: 'wr-hint' });
+        var visible = [];
+        function updateCount() {
+            countEl.textContent = _('%d selected').format(Object.keys(temp).length);
         }
-        btn.addEventListener('click', function () {
-            if (!ok) return;
-            if (!ctl.read().weekdays.length) {
-                wr.notify('danger', _('Select at least one day'));
-                return;
-            }
-            wr.setBusy(btn, true, _('Saving...'));
-            ctl.setBusy(true);
-            ctl.save({ name: self.devName(mac) })
-                .then(function (res) {
-                    wr.setBusy(btn, false);
-                    if (res && res.ok) wr.notify('success', _('Saved'));
-                    else
-                        wr.notify(
-                            'danger',
-                            _('Failed') + ': ' + ((res && res.error) || _('unknown')),
-                        );
-                    return self.refresh().then(function () {
-                        self.renderBody();
-                    });
-                })
-                .catch(function () {
-                    wr.setBusy(btn, false);
-                    wr.notify('danger', _('Failed') + ': ' + _('request rejected'));
-                    return self.refresh().then(function () {
-                        self.renderBody();
-                    });
-                });
-        });
-        ctl.actions.appendChild(btn);
-        return ctl.el;
+        function devices() {
+            var all = (self.history && self.history.devices) || [];
+            var q = (self.schedPickSearch || '').toLowerCase();
+            if (!q) return all;
+            return all.filter(function (d) {
+                return (
+                    (d.name || '').toLowerCase().indexOf(q) >= 0 ||
+                    (d.mac || d.id || '').toLowerCase().indexOf(q) >= 0 ||
+                    (d.ip || '').indexOf(q) >= 0
+                );
+            });
+        }
+        function renderList() {
+            var ds = devices();
+            visible = ds.map(function (d) {
+                return d.id || d.mac;
+            });
+            dom.content(
+                listEl,
+                ds.length
+                    ? ds.map(function (d) {
+                          var key = d.id || d.mac;
+                          var cb = E('input', {
+                              type: 'checkbox',
+                              change: function (ev) {
+                                  if (ev.target.checked) temp[key] = true;
+                                  else delete temp[key];
+                                  updateCount();
+                              },
+                          });
+                          cb.checked = !!temp[key];
+                          return E('label', { class: 'wr-apps-pick-row' }, [
+                              cb,
+                              E(
+                                  'span',
+                                  { class: 'wr-apps-pick-name' },
+                                  d.name || d.mac || key,
+                              ),
+                              E(
+                                  'span',
+                                  { class: 'wr-apps-pick-meta' },
+                                  (d.online ? _('Online') : _('Offline')) +
+                                      (d.ip ? ' · ' + d.ip : ''),
+                              ),
+                          ]);
+                      })
+                    : E('div', { class: 'wr-empty' }, _('No devices')),
+            );
+            updateCount();
+        }
+        renderList();
+        var panel = E('div', { class: 'wr-apps-modal wr-apps-pick-modal' }, [
+            E('div', { class: 'wr-apps-modal-head' }, [
+                E('div', { class: 'wr-apps-modal-id' }, [
+                    E('div', { class: 'wr-apps-modal-name' }, _('Select devices')),
+                    countEl,
+                ]),
+                E('span', { class: 'wr-apps-modal-spacer' }),
+                E(
+                    'button',
+                    {
+                        class: 'wr-apps-modal-close',
+                        title: _('Close'),
+                        click: function () {
+                            self.closeSchedPicker();
+                        },
+                    },
+                    '×',
+                ),
+            ]),
+            E('div', { class: 'wr-apps-pick-content' }, [search, listEl]),
+            E('div', { class: 'wr-apps-pick-actions' }, [
+                E(
+                    'button',
+                    {
+                        class: 'btn cbi-button',
+                        click: function () {
+                            visible.forEach(function (k) {
+                                temp[k] = true;
+                            });
+                            renderList();
+                        },
+                    },
+                    _('Select all'),
+                ),
+                E(
+                    'button',
+                    {
+                        class: 'btn cbi-button',
+                        click: function () {
+                            visible.forEach(function (k) {
+                                delete temp[k];
+                            });
+                            renderList();
+                        },
+                    },
+                    _('Clear'),
+                ),
+                E('span', { class: 'wr-apps-modal-spacer' }),
+                E(
+                    'button',
+                    {
+                        class: 'btn cbi-button',
+                        click: function () {
+                            self.closeSchedPicker();
+                        },
+                    },
+                    _('Cancel'),
+                ),
+                E(
+                    'button',
+                    {
+                        class: 'btn cbi-button-positive',
+                        click: function () {
+                            self.schedSel = Object.keys(temp).sort();
+                            self.closeSchedPicker();
+                            self.renderBody();
+                        },
+                    },
+                    _('Confirm'),
+                ),
+            ]),
+        ]);
+        var overlay = E(
+            'div',
+            {
+                class: 'wr-apps-modal-overlay',
+                click: function (ev) {
+                    if (ev.target === overlay) self.closeSchedPicker();
+                },
+            },
+            [panel],
+        );
+        document.body.appendChild(overlay);
+        this.schedPickEl = overlay;
     },
     deviceApps: function (mac, all) {
         var stats = (this.ac && this.ac.stats && this.ac.stats[mac]) || {};
@@ -964,6 +1161,22 @@ return view.extend({
         var ok = !!ban.ok;
         var enabled = ban.enabled !== false;
         var items = (ban.items || []).slice();
+        var scope = this.schedScope === 'devices' ? 'devices' : 'global';
+        var rule = this.schedCurrentRule();
+        var timeOn = E('input', { type: 'time', value: rule ? rule.timeon : '22:00' });
+        var timeOff = E('input', { type: 'time', value: rule ? rule.timeoff : '07:00' });
+        var wd = wr.weekdayPicker(schedDays(rule));
+        var saveBtn = E(
+            'button',
+            {
+                class: 'btn cbi-button-positive',
+                disabled: !ok,
+                click: function () {
+                    return self.saveSched(timeOn, timeOff, wd, saveBtn);
+                },
+            },
+            _('Save'),
+        );
         var cb = E('input', {
             type: 'checkbox',
             class: 'wr-switch-input',
@@ -994,70 +1207,196 @@ return view.extend({
         });
         cb.checked = enabled;
         cb.disabled = !ok;
-        var rows = items.map(function (b) {
-            var mac = keyOf(b.mac || '');
-            var days = String(b.weekdays || '')
-                .split(/\s+/)
-                .filter(function (x) {
-                    return x !== '';
-                })
-                .map(function (x) {
-                    return parseInt(x, 10);
-                })
-                .filter(function (x) {
-                    return x >= 1 && x <= 7;
-                });
-            var state = !enabled ? 'muted' : b.active ? 'on' : 'off';
-            return E(
-                'div',
+        var tabs = E('div', { class: 'wr-tabs wr-apps-scope-tabs' }, [
+            E(
+                'button',
                 {
-                    class: 'wr-apps-time-item',
-                    title: _('Click to edit in device details'),
+                    type: 'button',
+                    class: 'wr-tab' + (scope === 'global' ? ' active' : ''),
                     click: function () {
-                        self.openDevice(mac);
+                        if (self.schedScope !== 'global') {
+                            self.schedScope = 'global';
+                            self.renderBody();
+                        }
                     },
                 },
-                [
-                    E('div', { class: 'wr-apps-time-main' }, [
-                        E(
-                            'div',
-                            { class: 'wr-apps-time-name' },
-                            b.name || self.devName(mac) || b.mac,
-                        ),
-                        E(
-                            'div',
-                            { class: 'wr-apps-time-meta' },
-                            wr.weekdayText(days) +
-                                ' · ' +
-                                (b.timeon || '-') +
-                                '–' +
-                                (b.timeoff || '-'),
-                        ),
-                    ]),
+                _('Global'),
+            ),
+            E(
+                'button',
+                {
+                    type: 'button',
+                    class: 'wr-tab' + (scope === 'devices' ? ' active' : ''),
+                    click: function () {
+                        self.schedScope = 'devices';
+                        self.openSchedPicker();
+                    },
+                },
+                _('Selected devices') +
+                    (this.schedSel.length ? ' (' + this.schedSel.length + ')' : ''),
+            ),
+        ]);
+        var selRow = null;
+        if (scope === 'devices') {
+            var sel = this.schedSel || [];
+            var chips = sel.map(function (mac) {
+                return E('span', { class: 'wr-apps-sel-chip', title: self.devName(mac) }, [
+                    E('span', {}, self.devName(mac)),
                     E(
-                        'span',
-                        { class: 'wr-apps-time-state ' + state },
-                        !enabled
-                            ? _('Disabled')
-                            : b.active
-                              ? _('Blocked now')
-                              : _('Allowed now'),
+                        'a',
+                        {
+                            class: 'wr-apps-sel-x',
+                            click: function (ev) {
+                                ev.stopPropagation();
+                                self.schedSel = sel.filter(function (m) {
+                                    return m !== mac;
+                                });
+                                self.renderBody();
+                            },
+                        },
+                        '×',
                     ),
-                ],
+                ]);
+            });
+            selRow = E('div', { class: 'wr-apps-sel-row' }, [
+                E(
+                    'div',
+                    { class: 'wr-apps-sel-chips' },
+                    chips.length
+                        ? chips
+                        : E('span', { class: 'wr-hint' }, _('No devices selected')),
+                ),
+                E(
+                    'button',
+                    {
+                        class: 'btn cbi-button',
+                        click: function () {
+                            self.openSchedPicker();
+                        },
+                    },
+                    _('Add devices'),
+                ),
+            ]);
+        }
+        var stateText = !enabled
+            ? _('Disabled')
+            : rule
+              ? rule.active
+                  ? _('Blocked now')
+                  : _('Allowed now')
+              : _('No rule yet');
+        var stateKind = !enabled
+            ? 'muted'
+            : rule && rule.active
+              ? 'on'
+              : rule
+                ? 'off'
+                : 'muted';
+        var editor = E('div', { class: 'wr-apps-time-editor' }, [
+            tabs,
+            selRow,
+            E('div', { class: 'wr-sched-row' }, [
+                E('label', {}, _('Blocked hours')),
+                timeOn,
+                E('span', {}, '—'),
+                timeOff,
+            ]),
+            E('div', { class: 'wr-sched-row' }, [E('label', {}, _('Days')), wd.el]),
+            E('div', { class: 'wr-apps-time-save' }, [
+                saveBtn,
+                E('span', { class: 'wr-apps-time-state ' + stateKind }, stateText),
+                E(
+                    'span',
+                    { class: 'wr-hint' },
+                    scope === 'global'
+                        ? _('Applies to every connected device.')
+                        : _('All selected devices will use this schedule.'),
+                ),
+            ]),
+        ]);
+        items.sort(function (a, b) {
+            if (a.mac === '*') return -1;
+            if (b.mac === '*') return 1;
+            return String(a.name || '').localeCompare(String(b.name || ''));
+        });
+        var rows = items.map(function (b) {
+            var global = b.mac === '*';
+            var mac = global ? '*' : keyOf(b.mac || '');
+            var name = global ? _('All devices') : b.name || self.devName(mac) || b.mac;
+            var days = schedDays(b);
+            var state = !enabled ? 'muted' : b.active ? 'on' : 'off';
+            var editBtn = E(
+                'button',
+                {
+                    class: 'wr-apps-mini-btn',
+                    click: function (ev) {
+                        ev.stopPropagation();
+                        if (global) {
+                            self.schedScope = 'global';
+                        } else {
+                            self.schedScope = 'devices';
+                            self.schedSel = [mac];
+                        }
+                        self.renderBody();
+                    },
+                },
+                _('Edit'),
             );
+            var delBtn = E(
+                'button',
+                {
+                    class: 'wr-apps-mini-btn danger',
+                    click: function (ev) {
+                        ev.stopPropagation();
+                        self.deleteSched(mac, delBtn);
+                    },
+                },
+                _('Delete'),
+            );
+            return E('div', { class: 'wr-apps-time-item' }, [
+                E('div', { class: 'wr-apps-time-main' }, [
+                    E('div', { class: 'wr-apps-time-name' }, name),
+                    E(
+                        'div',
+                        { class: 'wr-apps-time-meta' },
+                        wr.weekdayText(days) +
+                            ' · ' +
+                            (b.timeon || '-') +
+                            '–' +
+                            (b.timeoff || '-'),
+                    ),
+                ]),
+                E(
+                    'span',
+                    { class: 'wr-apps-time-state ' + state },
+                    !enabled ? _('Disabled') : b.active ? _('Blocked now') : _('Allowed now'),
+                ),
+                E('div', { class: 'wr-apps-time-actions' }, [editBtn, delBtn]),
+            ]);
         });
         return E('div', { class: 'wr-apps-panel wr-apps-time-panel' }, [
             E('div', { class: 'wr-apps-panel-head' }, [
                 E('h3', {}, _('Internet Schedule')),
                 ok ? E('label', { class: 'wr-apps-toggle' }, [cb, ' ' + _('Enable')]) : null,
             ]),
-            rows.length
-                ? E('div', { class: 'wr-apps-time-list' }, rows)
-                : E('div', { class: 'wr-apps-time-empty' }, _('No schedule yet')),
+            E('div', { class: 'wr-apps-time-body' }, [
+                editor,
+                E('div', { class: 'wr-apps-time-rules' }, [
+                    E('div', { class: 'wr-apps-time-rules-head' }, [
+                        E('h4', {}, _('Existing schedules')),
+                        E('span', { class: 'wr-hint' }, _('%d schedules').format(items.length)),
+                    ]),
+                    rows.length
+                        ? E('div', { class: 'wr-apps-time-list' }, rows)
+                        : E('div', { class: 'wr-apps-time-empty' }, _('No schedule yet')),
+                ]),
+            ]),
             E(
                 'div',
                 { class: 'wr-hint' },
-                _('Set or edit schedules in a device card.'),
+                _(
+                    'Global schedules apply to all connected devices; selected-device schedules apply only to the chosen devices.',
+                ),
             ),
         ]);
     },
@@ -1441,6 +1780,7 @@ return view.extend({
         this.modalAll = false;
         this.modalSearch = '';
         this.modalCat = '';
+        this.modalPage = 1;
         this._modalKey = function (ev) {
             if (ev.key === 'Escape') self.closeModal();
         };
@@ -1513,6 +1853,7 @@ return view.extend({
             value: this.modalSearch,
             input: function (ev) {
                 self.modalSearch = ev.target.value;
+                self.modalPage = 1;
                 self._modalFocus = true;
                 self.renderModal();
             },
@@ -1523,6 +1864,7 @@ return view.extend({
                 class: 'cbi-input-select',
                 change: function (ev) {
                     self.modalCat = ev.target.value;
+                    self.modalPage = 1;
                     self.renderModal();
                 },
             },
@@ -1537,6 +1879,7 @@ return view.extend({
             type: 'checkbox',
             change: function (ev) {
                 self.modalAll = ev.target.checked;
+                self.modalPage = 1;
                 self.renderModal();
             },
         });
@@ -1560,9 +1903,15 @@ return view.extend({
             var lb = b.last && now - b.last <= 90 ? 1 : 0;
             return lb - la;
         });
-        var rows = filtered.map(function (a) {
+        // 分页展示，去掉应用列表内部滚动条
+        var pageSize = this.modalPageSize || 10;
+        var pages = Math.max(1, Math.ceil(filtered.length / pageSize));
+        var page = Math.min(Math.max(1, this.modalPage || 1), pages);
+        this.modalPage = page;
+        var rows = filtered.slice((page - 1) * pageSize, page * pageSize).map(function (a) {
             return self.appRow(mac, a);
         });
+        var pager = filtered.length > pageSize ? this.appPager(page, pages) : null;
         var other = t.traffic - t.bytes;
         return [
             E('div', { class: 'wr-apps-modal-head' }, [
@@ -1643,6 +1992,7 @@ return view.extend({
                 rows.length
                     ? E('div', { class: 'wr-apps-app-list wr-apps-modal-apps' }, rows)
                     : E('div', { class: 'wr-muted' }, _('No app usage in this period')),
+                pager,
                 other >= 1024
                     ? E('div', { class: 'wr-apps-app-row wr-apps-other' }, [
                           E('div', { class: 'wr-app-cell' }, [
@@ -1654,7 +2004,6 @@ return view.extend({
                           E('span', { class: 'wr-muted' }, '-'),
                       ])
                     : null,
-                E('div', { class: 'wr-apps-sched' }, [this.scheduleBlock(mac)]),
                 E(
                     'div',
                     { class: 'wr-appctl-tip' },
@@ -1664,6 +2013,45 @@ return view.extend({
                 ),
             ]),
         ];
+    },
+    appPager: function (page, pages) {
+        var self = this;
+        var out = [];
+        function btn(label, target, disabled, active) {
+            return E(
+                'button',
+                {
+                    type: 'button',
+                    class: 'wr-apps-page-btn' + (active ? ' active' : ''),
+                    disabled: disabled,
+                    click: function () {
+                        if (disabled || active) return;
+                        self.modalPage = target;
+                        self.renderModal();
+                    },
+                },
+                label,
+            );
+        }
+        out.push(btn(_('Previous'), page - 1, page <= 1, false));
+        var nums = [];
+        if (pages <= 7) {
+            for (var i = 1; i <= pages; i++) nums.push(i);
+        } else {
+            nums.push(1);
+            var start = Math.max(2, page - 1);
+            var end = Math.min(pages - 1, page + 1);
+            if (start > 2) nums.push('...');
+            for (var j = start; j <= end; j++) nums.push(j);
+            if (end < pages - 1) nums.push('...');
+            nums.push(pages);
+        }
+        nums.forEach(function (n) {
+            if (n === '...') out.push(E('span', { class: 'wr-apps-page-ellipsis' }, '…'));
+            else out.push(btn('' + n, n, false, n === page));
+        });
+        out.push(btn(_('Next'), page + 1, page >= pages, false));
+        return E('div', { class: 'wr-apps-pager' }, out);
     },
     pageHeader: function () {
         var self = this;
@@ -1863,10 +2251,8 @@ return view.extend({
                 this.categoryPanel(),
                 this.trendPanel(),
             ]),
-            E('div', { class: 'wr-apps-bottom' }, [
-                this.devicesGridCard(),
-                this.timeControlPanel(),
-            ]),
+            this.devicesGridCard(),
+            this.timeControlPanel(),
             E(
                 'div',
                 { class: 'wr-appctl-tip' },

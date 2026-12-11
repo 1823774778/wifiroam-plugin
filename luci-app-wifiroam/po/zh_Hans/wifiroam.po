@@ -1653,3 +1653,67 @@ msgstr "点击在设备详情中修改"
 
 msgid "Set or edit schedules in a device card."
 msgstr "在设备卡片中设置或修改定时断网。"
+
+msgid "Global"
+msgstr "全局"
+
+msgid "Selected devices"
+msgstr "选择设备"
+
+msgid "Select devices"
+msgstr "选择设备"
+
+msgid "Existing schedules"
+msgstr "已有计划"
+
+msgid "Delete"
+msgstr "删除"
+
+msgid "Previous"
+msgstr "上一页"
+
+msgid "Next"
+msgstr "下一页"
+
+msgid "Add devices"
+msgstr "添加设备"
+
+msgid "Confirm"
+msgstr "确定"
+
+msgid "Select all"
+msgstr "全选"
+
+msgid "No devices selected"
+msgstr "未选择设备"
+
+msgid "Select at least one device"
+msgstr "请至少选择一台设备"
+
+msgid "Delete this schedule?"
+msgstr "删除这条计划？"
+
+msgid "Deleting..."
+msgstr "正在删除..."
+
+msgid "Deleted"
+msgstr "已删除"
+
+msgid "%d selected"
+msgstr "已选 %d 台"
+
+msgid "%d schedules"
+msgstr "%d 条计划"
+
+msgid "Applies to every connected device."
+msgstr "对全部已连接设备生效。"
+
+
+msgid "Global schedules apply to all connected devices; selected-device schedules apply only to the chosen devices."
+msgstr "全局计划对所有已连接设备生效；选择设备计划仅对所选设备生效。"
+
+msgid "Search device"
+msgstr "搜索设备"
+
+msgid "All selected devices will use this schedule."
+msgstr "所选设备将统一使用该时段。"

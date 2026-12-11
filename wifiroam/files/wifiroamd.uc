@@ -3689,17 +3689,23 @@ function ban_read() {
 	let leases = parse_leases();
 	let list = [], seen = {};
 	cur.foreach("wifiroam", "ban", function(s) {
-		let mn = device_key(s.mac ?? "");
-		if ((length(mn) != 12 && !match(mn, /^g[0-9a-f]{12}$/)) || seen[mn]) return;
+		let raw = sprintf("%s", s.mac ?? "");
+		let global = raw == "*";
+		let mn = global ? "*" : device_key(raw);
+		if (!global && (length(mn) != 12 && !match(mn, /^g[0-9a-f]{12}$/))) return;
+		if (seen[mn]) return;
 		seen[mn] = true;
 		let on = ban_hm(s.timeon), off = ban_hm(s.timeoff);
 		let days = ban_weekdays(s.weekdays);
-		let members = device_members_of(mn);
-		let lease_name = length(members) ? leases[members[0]]?.hostname : null;
+		let name = "";
+		if (!global) {
+			let members = device_members_of(mn);
+			let lease_name = length(members) ? leases[members[0]]?.hostname : null;
+			name = (s.name ?? "") != "" ? s.name
+				: (device_alias_of(mn)?.name ?? lease_name ?? "");
+		}
 		push(list, {
-			sid: s[".name"], mac: mn,
-			name: (s.name ?? "") != "" ? s.name
-				: (device_alias_of(mn)?.name ?? lease_name ?? ""),
+			sid: s[".name"], mac: mn, global, name,
 			timeon: on == null ? BAN_DEFAULT_ON : ban_hm_str(on),
 			timeoff: off == null ? BAN_DEFAULT_OFF : ban_hm_str(off),
 			weekdays: length(days) ? days : [ 1, 2, 3, 4, 5, 6, 7 ],
@@ -3732,6 +3738,15 @@ function ban_flush_flows() {
 	}
 }
 
+// 当前已连接终端（本机 + 子 AP 上报），全局上网时段用
+function ban_connected_macs() {
+	let out = {};
+	for (let mn in local_clients()) out[mn] = true;
+	for (let pk, p in state.peers)
+		for (let mn in (p.clients ?? {})) out[mn] = true;
+	return out;
+}
+
 function ban_apply(force) {
 	let blocked = {}, macs = [];
 	if (state.cfg.role == "cap" && state.ban.enabled) {
@@ -3739,6 +3754,14 @@ function ban_apply(force) {
 		let nowmin = int(lt.hour) * 60 + int(lt.min);
 		for (let b in ban_read()) {
 			if (!ban_in_window(b, lt, nowmin)) continue;
+			// 全局规则：当前所有已连接终端（新终端在下个 tick 自动纳入）
+			if (b.mac == "*") {
+				for (let mn in ban_connected_macs()) {
+					if (index(macs, mn) < 0) push(macs, mn);
+					blocked[mn] = true;
+				}
+				continue;
+			}
 			for (let x in device_members_of(b.mac)) {
 				if (index(macs, x) < 0) push(macs, x);
 				blocked[x] = true;
@@ -6418,7 +6441,7 @@ let api_obj = {
 			let items = [];
 			for (let b in ban_read()) {
 				push(items, {
-					mac: b.mac, name: b.name,
+					mac: b.mac, name: b.name, global: b.global == true,
 					timeon: b.timeon, timeoff: b.timeoff,
 					weekdays: b.weekdays,
 					active: state.ban.enabled && ban_in_window(b, lt, nowmin),
@@ -6457,8 +6480,10 @@ let api_obj = {
 			if (state.cfg.role != "cap")
 				return { ok: false, error: "not_cap" };
 			let a = req.args;
-			let mn = device_key(a.mac ?? "");
-			if (length(mn) != 12 && !match(mn, /^g[0-9a-f]{12}$/))
+			let raw = sprintf("%s", a.mac ?? "");
+			let global = raw == "*";
+			let mn = global ? "*" : device_key(raw);
+			if (!global && length(mn) != 12 && !match(mn, /^g[0-9a-f]{12}$/))
 				return { ok: false, error: "invalid_mac" };
 			let on = ban_hm(a.timeon), off = ban_hm(a.timeoff);
 			if (on == null || off == null)
@@ -6467,14 +6492,16 @@ let api_obj = {
 			if (!length(days))
 				return { ok: false, error: "invalid_weekdays" };
 			let name = a.name ?? "";
-			if (name == "")
+			if (name == "" && !global)
 				name = find_client(mn)?.node?.name ?? "";
 
 			let cur = uci.cursor();
 			cur.load("wifiroam");
 			let sid = null, old = [];
 			cur.foreach("wifiroam", "ban", function(s) {
-				if (device_key(s.mac ?? "") == mn) {
+				let smac = sprintf("%s", s.mac ?? "");
+				let hit = global ? (smac == "*") : (device_key(smac) == mn);
+				if (hit) {
 					if (!sid) sid = s[".name"];
 					push(old, s[".name"]);
 				}
@@ -6496,8 +6523,12 @@ let api_obj = {
 			ban_reload_enabled();
 			ban_apply(true);
 			let blocked = false;
-			for (let member in device_members_of(mn))
-				if (state.ban.active[member]) blocked = true;
+			if (global) {
+				blocked = length(keys(state.ban.active)) > 0;
+			} else {
+				for (let member in device_members_of(mn))
+					if (state.ban.active[member]) blocked = true;
+			}
 			return { ok: true, mac: mn, blocked };
 		},
 	},
@@ -6506,12 +6537,16 @@ let api_obj = {
 		call: function(req) {
 			if (state.cfg.role != "cap")
 				return { ok: false, error: "not_cap" };
-			let mn = device_key(req.args.mac ?? "");
+			let raw = sprintf("%s", req.args.mac ?? "");
+			let global = raw == "*";
+			let mn = global ? "*" : device_key(raw);
 			let cur = uci.cursor();
 			cur.load("wifiroam");
 			let old = [];
 			cur.foreach("wifiroam", "ban", function(s) {
-				if (device_key(s.mac ?? "") == mn) push(old, s[".name"]);
+				let smac = sprintf("%s", s.mac ?? "");
+				let hit = global ? (smac == "*") : (device_key(smac) == mn);
+				if (hit) push(old, s[".name"]);
 			});
 			if (!length(old)) return { ok: false, error: "not_found" };
 			for (let sid in old) cur.delete("wifiroam", sid);
