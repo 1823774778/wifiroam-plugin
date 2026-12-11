@@ -3030,6 +3030,14 @@ function ethernet_uplink_port() {
 		let port = fdb[mn];
 		if (!port) continue;
 		if (port == bh_if) continue;
+		// 端口名必须是真实存在的网络接口。此固件没有 iproute2 的 bridge
+		// 命令时 parse_fdb() 会退回 brctl showmacs，端口列是纯数字（如 7），
+		// 这种"口"只是网桥内部编号，不是有线网卡，绝不能据此暂停无线回程。
+		if (match(port, /^[0-9]+$/) != null) continue;
+		if (!fs.access("/sys/class/net/" + port)) continue;
+		// 还必须是本网桥的成员口，避免拿到其它桥/旧名字
+		if (!fs.access("/sys/class/net/" + state.brdev + "/brif/" + port))
+			continue;
 		if (index(port, "phy") == 0 || index(port, "wl") == 0 ||
 		    index(port, "vap") == 0 || index(port, "br") == 0)
 			continue;
