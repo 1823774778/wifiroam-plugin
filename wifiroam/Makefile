@@ -29,6 +29,12 @@ define Package/wifiroam/conffiles
 /etc/wifiroam/aliases.json
 endef
 
+# 纯文件包：没有需要编译的源码。必须显式定义空 Build/Compile，否则
+# OpenWrt 会退回默认规则，在 $(PKG_BUILD_DIR) 里执行 make，而本包不带
+# Makefile，构建会以 “No targets specified and no makefile found” 失败。
+define Build/Compile
+endef
+
 define Package/wifiroam/install
 	$(INSTALL_DIR) $(1)/usr/share/wifiroam
 	$(INSTALL_BIN) ./files/wifiroamd.uc $(1)/usr/share/wifiroam/wifiroamd.uc
