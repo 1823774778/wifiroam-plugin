@@ -75,7 +75,7 @@ const GUEST_DEFAULT_SSID = "Guest";
 const GUEST_SEC_PREFIX = "wifiroam_guest_";
 const GUEST_NFT_TABLE = "wifiroam_guest";
 // 协议/行为版本：LuCI 侧要求一致，不一致时「重启」会自动 stop+start 修复
-const DAEMON_VERSION = 15;
+const DAEMON_VERSION = 16;
 
 const ROAM_KEYS = [
 	"ieee80211r", "mobility_domain", "ft_over_ds", "ft_psk_generate_local",
@@ -3846,15 +3846,17 @@ function backhaul_tick() {
 	let cur = uci.cursor();
 	cur.load("wireless");
 	if (cur.get("wireless", BACKHAUL_SECTION) == null) return;
-	let want = ethernet_uplink_port() ? "1" : "0";
+	let wired_port = ethernet_uplink_port();
+	let want = wired_port ? "1" : "0";
 	if ((cur.get("wireless", BACKHAUL_SECTION, "disabled") ?? "0") == want) {
 		state.bh_up_want = want;
 		state.bh_up_cnt = 0;
 		return;
 	}
-	// 抗抖动：每次切换都会 wifi reload，链路要断好几秒。
-	// 「有线在位」需要连续 2 个 tick 都成立才暂停 STA（误判方向有害），
-	// 「拔线」则立即恢复无线，保证回程尽快可用。
+	// 每次切换都要 wifi reload：本机两个频段的 AP 会一起重启 30s+，
+	// 期间终端连不上；频繁 reload 还会把 ath11k 固件搞崩、整机重启。
+	// 因此「有线在位」要求连续 60s 成立，且两次切换至少间隔 5 分钟；
+	// 「拔线」放宽到 2 个 tick（20s），兼顾回程恢复速度。
 	state.bh_up_want ??= want;
 	if (state.bh_up_want != want) {
 		state.bh_up_want = want;
@@ -3862,16 +3864,20 @@ function backhaul_tick() {
 		return;
 	}
 	state.bh_up_cnt = int(state.bh_up_cnt ?? 0) + 1;
-	if (want == "1" && state.bh_up_cnt < 2) return;
+	let need = (want == "1") ? 6 : 2;
+	if (state.bh_up_cnt < need) return;
+	if (time() - (state.bh_switch_ts ?? 0) < 300) return;
 	state.bh_up_cnt = 0;
+	state.bh_switch_ts = time();
 	cur.set("wireless", BACKHAUL_SECTION, "disabled", want);
 	cur.commit("wireless");
 	if (bh.active_mode == "relayd" || bh.mode == "relayd")
 		relayd_enable(want == "0");
 	if (want == "0") state.bh_ip_refreshed = false;
 	push_event("backhaul_link", "",
-		want == "1" ? "wired uplink detected, wireless STA paused"
-		            : "cable removed, wireless backhaul enabled");
+		want == "1"
+			? sprintf("wired uplink detected on %s, wireless STA paused", wired_port)
+			: "cable removed, wireless backhaul enabled");
 	uloop.process("/sbin/wifi", [ "reload" ], null,
 		function(res) {
 			log("backhaul switch rc=" + res);
