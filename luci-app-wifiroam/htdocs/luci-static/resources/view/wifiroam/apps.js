@@ -1226,6 +1226,7 @@ return view.extend({
                     class: 'wr-tab' + (scope === 'devices' ? ' active' : ''),
                     click: function () {
                         self.schedScope = 'devices';
+                        self.renderBody();
                         self.openSchedPicker();
                     },
                 },
