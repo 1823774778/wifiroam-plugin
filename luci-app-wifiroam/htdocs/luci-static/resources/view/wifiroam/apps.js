@@ -57,7 +57,7 @@ var ALL_SLOTS = [
     'overview',
     'ranking',
     'control',
-    'active',
+    'live',
     'deviceRank',
     'category',
     'trend',
@@ -860,7 +860,7 @@ return view.extend({
                             self.updateSlots([
                                 'overview',
                                 'ranking',
-                                'active',
+                                'live',
                                 'deviceRank',
                                 'category',
                                 'trend',
@@ -2257,10 +2257,10 @@ return view.extend({
     buildSlots: function () {
         var names = [
             'header',
+            'live',
             'overview',
             'ranking',
             'control',
-            'active',
             'deviceRank',
             'category',
             'trend',
@@ -2274,13 +2274,10 @@ return view.extend({
         this._slots = slots;
         dom.content(this.bodyEl, [
             slots.header,
+            slots.live,
             E('div', { class: 'wr-apps-dashboard' }, [
                 E('div', { class: 'wr-apps-col' }, [slots.overview, slots.ranking]),
-                E('div', { class: 'wr-apps-col' }, [
-                    slots.control,
-                    slots.active,
-                    slots.deviceRank,
-                ]),
+                E('div', { class: 'wr-apps-col' }, [slots.control, slots.deviceRank]),
             ]),
             E('div', { class: 'wr-apps-insights' }, [slots.category, slots.trend]),
             E('div', { class: 'wr-apps-bottom' }, [slots.devices, slots.time]),
@@ -2299,7 +2296,7 @@ return view.extend({
             overview: this.overviewCard,
             ranking: this.rankingPanel,
             control: this.controlCard,
-            active: function () {
+            live: function () {
                 return this.activeApps().length ? this.activeAppsPanel() : null;
             },
             deviceRank: this.devicesPanel,
