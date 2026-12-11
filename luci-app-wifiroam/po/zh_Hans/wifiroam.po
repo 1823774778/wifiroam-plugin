@@ -760,6 +760,12 @@ msgstr "已关闭硬件加速"
 msgid "Hardware acceleration is controlled by the main AP."
 msgstr "硬件加速由主路由统一控制。"
 
+msgid "App control is on; hardware acceleration stays paused."
+msgstr "应用管控已开启，硬件加速保持暂停。"
+
+msgid "Paused by app control to keep usage statistics complete."
+msgstr "应用管控开启期间已暂停硬件加速，以保证使用统计完整。"
+
 msgid "Expand"
 msgstr "展开"
 
@@ -1723,3 +1729,6 @@ msgstr "所选设备将统一使用该时段。"
 
 msgid "Refreshed"
 msgstr "已刷新"
+
+msgid "NSS hardware acceleration is still running; app statistics may stay empty. Restart the plugin service to apply the pause."
+msgstr "检测到 NSS 硬件加速仍在运行，应用统计可能为空，请重启插件服务以应用暂停设置。"

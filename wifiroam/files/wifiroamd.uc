@@ -71,7 +71,7 @@ const GUEST_DEFAULT_SSID = "Guest";
 const GUEST_SEC_PREFIX = "wifiroam_guest_";
 const GUEST_NFT_TABLE = "wifiroam_guest";
 // 协议/行为版本：LuCI 侧要求一致，不一致时「重启」会自动 stop+start 修复
-const DAEMON_VERSION = 7;
+const DAEMON_VERSION = 8;
 
 const ROAM_KEYS = [
 	"ieee80211r", "mobility_domain", "ft_over_ds", "ft_psk_generate_local",
@@ -412,6 +412,8 @@ const APP_DOH_V6 = [ "2001:4860:4860::8888", "2001:4860:4860::8844",
 const APPCTL_TABLE = "wifiroam";
 const APPCTL_NFT_FILE = "/tmp/wifiroam-appctl.nft";
 const APPSTATS_PATH = ALIAS_DIR + "/appstats.json";
+const ECM_INIT = "/etc/init.d/qca-nss-ecm";
+const ECM_MODULE = "/sys/module/ecm";
 // v1 只统计上行流量；v2 起改为上下行双向，旧流量数据不可比，加载时清空
 const APPSTATS_VER = 2;
 const APPCTL_SCHEMA_PATH = ALIAS_DIR + "/nft_schema";
@@ -1227,8 +1229,8 @@ function appctl_apply_rules() {
 
 /* 硬件 flow offload 与统计不可兼得：MTK hnat 卸载后流量不再经过 netfilter
    forward 链，应用统计只能看到流建立时的首包（软件 flowtable 在 priority 0，
-   晚于本插件的 -10，不受影响，可保留）。精准模式开启时自动挂起 hw offload，
-   退出时恢复。只操作本机：统计发生在 CAP 的 forward 链，SAP 不做三层转发，
+   晚于本插件的 -10，不受影响，可保留）。应用管控开启期间自动挂起 hw offload，
+   关闭后恢复。只操作本机：统计发生在 CAP 的 forward 链，SAP 不做三层转发，
    其 hw 状态与统计无关。hw_suspended 标记记录「是我们关的」，避免覆盖
    用户手动关闭的设置。 */
 function appctl_hw_suspend(on) {
@@ -1240,13 +1242,15 @@ function appctl_hw_suspend(on) {
 	cur2.load("wifiroam");
 	let marked = cur2.get("wifiroam", "appctl", "hw_suspended") == "1";
 	if (on) {
-		if (!hw_on || marked) return;   // 本来就关着/已挂起：不动
+		if (!hw_on) return;
 		cur.set("firewall", "@defaults[0]", "flow_offloading_hw", "0");
 		cur.commit("firewall");
 		if (cur2.get("wifiroam", "appctl") == null)
 			cur2.set("wifiroam", "appctl", "appctl");
-		cur2.set("wifiroam", "appctl", "hw_suspended", "1");
-		cur2.commit("wifiroam");
+		if (!marked) {
+			cur2.set("wifiroam", "appctl", "hw_suspended", "1");
+			cur2.commit("wifiroam");
+		}
 		cmd_output("( /etc/init.d/firewall reload >/dev/null 2>&1 ) &");
 	} else {
 		if (!marked) return;            // 不是我们挂起的：别动用户设置
@@ -1255,6 +1259,33 @@ function appctl_hw_suspend(on) {
 		cur2.delete("wifiroam", "appctl", "hw_suspended");
 		cur2.commit("wifiroam");
 		cmd_output("( /etc/init.d/firewall reload >/dev/null 2>&1 ) &");
+	}
+}
+
+/* NSS ECM 在驱动层直接转发已建立的连接，nft 的 forward 链看不到这些包，
+   应用统计会一直是空的。应用管控开启期间停掉 ECM，关闭后再恢复；
+   非 NSS 固件没有该服务，函数自动跳过。 */
+function appctl_ecm_suspend(on) {
+	if (on && state.cfg.role != "cap") return;
+	if (on && !fs.access(ECM_INIT)) return;
+	let cur = uci.cursor();
+	cur.load("wifiroam");
+	let marked = cur.get("wifiroam", "appctl", "ecm_suspended") == "1";
+	if (on) {
+		if (cur.get("wifiroam", "appctl") == null)
+			cur.set("wifiroam", "appctl", "appctl");
+		if (!marked) {
+			cur.set("wifiroam", "appctl", "ecm_suspended", "1");
+			cur.commit("wifiroam");
+		}
+		// 模块还在说明 ECM 仍在加速（首次开启或被别的服务重新拉起）
+		if (fs.access(ECM_MODULE))
+			cmd_output("( /etc/init.d/qca-nss-ecm stop >/dev/null 2>&1 ) &");
+	} else {
+		if (!marked) return;
+		cur.delete("wifiroam", "appctl", "ecm_suspended");
+		cur.commit("wifiroam");
+		cmd_output("( /etc/init.d/qca-nss-ecm start >/dev/null 2>&1 ) &");
 	}
 }
 
@@ -1749,6 +1780,8 @@ function appctl_tick() {
 		}
 		// 开启识别即重定向 53；DoT/DoH 拦截仅在精准模式
 		appctl_dnslock_apply(state.appctl.enabled, appctl_enhanced());
+		// ECM 可能被网络重载等动作重新拉起，发现后再次停掉
+		if (fs.access(ECM_MODULE)) appctl_ecm_suspend(true);
 	}
 	appctl_sample();
 	if (state._appstat_dirty && time() - state._appstat_saved >= APPSTATS_FLUSH)
@@ -1772,13 +1805,15 @@ function appctl_load() {
 			if (appctl_dnsmasq_sync(false))
 				dnsmasq_restart_async();
 		}
+		appctl_ecm_suspend(false);
 		return;
 	}
 	let schema_changed = appctl_nft_schema();
 	appctl_apply_rules();
 	appctl_dpi_daemon("start");
 	appctl_dnslock_apply(state.appctl.enabled, appctl_enhanced());
-	appctl_hw_suspend(appctl_enhanced());
+	appctl_hw_suspend(state.appctl.enabled);
+	appctl_ecm_suspend(true);
 	// 升级后新增了 v6 集合，需把 dnsmasq 的 ipset 段补齐（内容一致时不会重启）；
 	// 集合结构刚被重建时也必须重启，让 dnsmasq 重新绑定新集合
 	if (schema_changed || appctl_dnsmasq_sync(true))
@@ -6438,6 +6473,7 @@ let api_obj = {
 				ndata: appctl_public_days(state.appctl.ndata, false),
 				track_limit: app_cfg_track_limit(),
 				tracked: length(APP_TRACKED),
+				ecm: fs.access(ECM_MODULE),
 				cfg: {
 					source: APP_CFG_META.source ?? "",
 					version: APP_CFG_META.version ?? "",
@@ -6588,7 +6624,9 @@ let api_obj = {
 			let active = index(cmd_output("nft list chain inet fw4 forward 2>/dev/null"),
 				"flow add") >= 0;
 			return { enabled: sw, hw: hw, active: active,
-			         role: state.cfg.role, last: state.last_offload };
+			         role: state.cfg.role,
+			         paused: state.cfg.role == "cap" && state.appctl.enabled,
+			         last: state.last_offload };
 		},
 	},
 	set_offload: {
@@ -6598,6 +6636,9 @@ let api_obj = {
 			if (state.cfg.role != "cap")
 				return { ok: false, error: "not_cap" };
 			let on = req.args.enabled ? true : false;
+			// 应用管控需要完整计数，开启期间不允许重新打开硬件加速
+			if (on && state.appctl.enabled)
+				return { ok: false, error: "appctl_on" };
 			let ok = offload_apply(on);
 			if (!ok)
 				return { ok: false, error: "no_firewall_defaults" };
@@ -6661,11 +6702,13 @@ let api_obj = {
 				appctl_apply_rules();
 				appctl_dpi_daemon("start");
 				appctl_dnslock_apply(on, enh);
-				appctl_hw_suspend(enh);
+				appctl_hw_suspend(on);
+				appctl_ecm_suspend(true);
 			}
 			else {
 				appctl_table_remove();
 				appctl_hw_suspend(false);
+				appctl_ecm_suspend(false);
 			}
 			// dnsmasq 需要重读 nftset 配置才生效，约 1s DNS 瞬断
 			if (dirty)

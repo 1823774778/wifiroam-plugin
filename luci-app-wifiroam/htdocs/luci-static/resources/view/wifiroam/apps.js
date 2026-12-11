@@ -2235,6 +2235,15 @@ return view.extend({
                           'Turn on app control to collect app usage. Precise mode can be enabled in Advanced Settings.',
                       ),
             ),
+            on && ac.ecm
+                ? E(
+                      'div',
+                      { class: 'wr-apps-warn' },
+                      _(
+                          'NSS hardware acceleration is still running; app statistics may stay empty. Restart the plugin service to apply the pause.',
+                      ),
+                  )
+                : null,
             E('div', { class: 'wr-apps-guide-actions' }, actions),
         ]);
     },

@@ -582,6 +582,7 @@ return view.extend({
         var self = this;
         var off = this.offload || {};
         var isCap = this.isCap();
+        var paused = isCap && !!off.paused;
         var now = E(
             'span',
             { class: 'wr-hint' },
@@ -621,11 +622,13 @@ return view.extend({
             type: 'checkbox',
             class: 'wr-switch-input',
             change: function (ev) {
-                if (!isCap) {
+                if (!isCap || paused) {
                     ev.target.checked = !ev.target.checked;
                     wr.notify(
                         'warning',
-                        _('Hardware acceleration is controlled by the main AP.'),
+                        paused
+                            ? _('App control is on; hardware acceleration stays paused.')
+                            : _('Hardware acceleration is controlled by the main AP.'),
                     );
                     return;
                 }
@@ -660,8 +663,8 @@ return view.extend({
                     });
             },
         });
-        cb.checked = !!off.enabled;
-        cb.disabled = !isCap;
+        cb.checked = paused ? false : !!off.enabled;
+        cb.disabled = !isCap || paused;
         return E('div', { class: 'cbi-section' }, [
             E('h3', {}, _('Hardware Acceleration (flow offloading)')),
             E('div', { class: 'wr-form-row' }, [
@@ -674,9 +677,11 @@ return view.extend({
                     ),
                 ),
                 E('div', { class: 'wr-hint' }, [
-                    isCap
-                        ? _('Applies to all paired APs.')
-                        : _('Hardware acceleration is controlled by the main AP.'),
+                    paused
+                        ? _('Paused by app control to keep usage statistics complete.')
+                        : isCap
+                          ? _('Applies to all paired APs.')
+                          : _('Hardware acceleration is controlled by the main AP.'),
                     ' ',
                     now,
                 ]),
