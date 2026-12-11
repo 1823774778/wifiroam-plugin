@@ -75,7 +75,7 @@ const GUEST_DEFAULT_SSID = "Guest";
 const GUEST_SEC_PREFIX = "wifiroam_guest_";
 const GUEST_NFT_TABLE = "wifiroam_guest";
 // 协议/行为版本：LuCI 侧要求一致，不一致时「重启」会自动 stop+start 修复
-const DAEMON_VERSION = 14;
+const DAEMON_VERSION = 15;
 
 const ROAM_KEYS = [
 	"ieee80211r", "mobility_domain", "ft_over_ds", "ft_psk_generate_local",
@@ -3015,14 +3015,28 @@ function fdb_used_age(mn) {
 // 上级 AP 的 MAC 若出现在以太网口上，说明当前仍有有线回程。
 // 此时不能把 STA 桥进 br-lan，否则会形成二层环路；只暂存配置待拔线后自动启用。
 function ethernet_uplink_port() {
+	// 无线回程 STA 口本身不是有线口。它的名字不一定是 phy*/wl*，
+	// 桥接后还会在 FDB 里出现上级 AP 的 MAC，之前会被当成有线回程，
+	// 于是把唯一可用的 WDS 链路暂停掉（下挂终端随即断网）。
+	let bh_if = "";
+	let ws = ubusc.call("network.wireless", "status");
+	for (let rn, r in ws ?? {})
+		for (let ifc in r.interfaces ?? {})
+			if (ifc.section == BACKHAUL_SECTION) bh_if = ifc.ifname ?? "";
 	let fdb = parse_fdb();
 	for (let mn, p in state.peers) {
 		let role = p.info?.role ?? p.role;
 		if (role != "cap") continue;
 		let port = fdb[mn];
 		if (!port) continue;
+		if (port == bh_if) continue;
 		if (index(port, "phy") == 0 || index(port, "wl") == 0 ||
 		    index(port, "vap") == 0 || index(port, "br") == 0)
+			continue;
+		// 只认真正的以太网口：无线 vif / 网桥 / VLAN 都没有 phy80211
+		// 或 wireless 标记，避免把桥接出来的软接口当成有线回程
+		if (fs.access("/sys/class/net/" + port + "/phy80211") ||
+		    fs.access("/sys/class/net/" + port + "/wireless"))
 			continue;
 		// FDB 条目在拔线后会保留到 ageing 超时（默认 300s），
 		// 以端口 carrier 为准，避免拔线后 WDS STA 被长时间误暂停；
@@ -3031,10 +3045,10 @@ function ethernet_uplink_port() {
 		try { carrier = trim(fs.readfile("/sys/class/net/" + port + "/carrier") ?? ""); } catch (e) {}
 		if (carrier == "0") continue;
 		// carrier 在位仍可能是陈旧条目：例如把电脑插到了原来连接
-		// 主路由的同一个口。FDB used 超过 60s 说明主路由已不再从
+		// 主路由的同一个口。FDB used 超过 30s 说明主路由已不再从
 		// 该口发流量，按未连接处理，让 WDS STA 立即恢复。
 		let age = fdb_used_age(mn);
-		if (age != null && age > 60) {
+		if (age != null && age > 30) {
 			log(sprintf("backhaul: ignore stale wired FDB entry %s on %s (age %ds)",
 			            maccolon(mn), port, age));
 			continue;
@@ -3833,7 +3847,23 @@ function backhaul_tick() {
 	cur.load("wireless");
 	if (cur.get("wireless", BACKHAUL_SECTION) == null) return;
 	let want = ethernet_uplink_port() ? "1" : "0";
-	if ((cur.get("wireless", BACKHAUL_SECTION, "disabled") ?? "0") == want) return;
+	if ((cur.get("wireless", BACKHAUL_SECTION, "disabled") ?? "0") == want) {
+		state.bh_up_want = want;
+		state.bh_up_cnt = 0;
+		return;
+	}
+	// 抗抖动：每次切换都会 wifi reload，链路要断好几秒。
+	// 「有线在位」需要连续 2 个 tick 都成立才暂停 STA（误判方向有害），
+	// 「拔线」则立即恢复无线，保证回程尽快可用。
+	state.bh_up_want ??= want;
+	if (state.bh_up_want != want) {
+		state.bh_up_want = want;
+		state.bh_up_cnt = 0;
+		return;
+	}
+	state.bh_up_cnt = int(state.bh_up_cnt ?? 0) + 1;
+	if (want == "1" && state.bh_up_cnt < 2) return;
+	state.bh_up_cnt = 0;
 	cur.set("wireless", BACKHAUL_SECTION, "disabled", want);
 	cur.commit("wireless");
 	if (bh.active_mode == "relayd" || bh.mode == "relayd")
