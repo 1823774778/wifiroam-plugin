@@ -91,7 +91,7 @@ return view.extend({
     modalSearch: '',
     modalCat: '',
     modalPage: 1,
-    modalPageSize: 8,
+    modalPageSize: 6,
     schedScope: 'global',
     schedSel: [],
     schedPickEl: null,
