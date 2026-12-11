@@ -9,7 +9,7 @@
 var SVGNS = 'http://www.w3.org/2000/svg';
 // 与 common.js 的 CSS_VER 保持一致：页面自己带版本号，避免 common.js
 // 被浏览器缓存时仍引用旧样式（新布局会退化成整列堆叠）。
-var APP_CSS_VER = '20261210i';
+var APP_CSS_VER = '20261210j';
 function svgNode(tag, attrs) {
     var n = document.createElementNS(SVGNS, tag);
     Object.keys(attrs || {}).forEach(function (k) {
@@ -1165,10 +1165,7 @@ return view.extend({
             });
         }
         return E('div', { class: 'wr-apps-panel wr-apps-trend-panel' }, [
-            E('div', { class: 'wr-apps-panel-head' }, [
-                E('h3', {}, _('7-day trend')),
-                this.metricTabs(),
-            ]),
+            E('div', { class: 'wr-apps-panel-head' }, [E('h3', {}, _('7-day trend'))]),
             chart
                 ? E('div', {}, [
                       E('div', { class: 'wr-apps-trend-wrap' }, [chart]),
@@ -1249,10 +1246,9 @@ return view.extend({
                     click: function () {
                         self.schedScope = 'devices';
                         self.updateSlots(['time']);
-                        self.openSchedPicker();
                     },
                 },
-                _('Selected devices') +
+                _('Devices') +
                     (this.schedSel.length ? ' (' + this.schedSel.length + ')' : ''),
             ),
         ]);
@@ -1317,9 +1313,11 @@ return view.extend({
             selRow,
             E('div', { class: 'wr-sched-row' }, [
                 E('label', {}, _('Blocked hours')),
-                timeOn,
-                E('span', {}, '—'),
-                timeOff,
+                E('div', { class: 'wr-apps-time-range' }, [
+                    timeOn,
+                    E('span', {}, '—'),
+                    timeOff,
+                ]),
             ]),
             E('div', { class: 'wr-sched-row' }, [E('label', {}, _('Days')), wd.el]),
             E('div', { class: 'wr-apps-time-save' }, [
@@ -1527,10 +1525,7 @@ return view.extend({
             ]);
         });
         return E('div', { class: 'wr-apps-panel' }, [
-            E('div', { class: 'wr-apps-panel-head' }, [
-                E('h3', {}, _('Top apps')),
-                this.metricTabs(),
-            ]),
+            E('div', { class: 'wr-apps-panel-head' }, [E('h3', {}, _('Top apps'))]),
             cats.length > 1 ? E('div', { class: 'wr-apps-cat-chips' }, chips) : null,
             rows.length ? E('div', {}, rows) : E('div', { class: 'wr-empty' }, _('No app usage yet')),
         ]);
@@ -2075,13 +2070,38 @@ return view.extend({
         return E('div', { class: 'wr-apps-head' }, [
             this.tabs(),
             E('div', { class: 'wr-apps-head-right' }, [
+                this.metricTabs(),
                 E('span', { class: 'wr-hint' }, _('Auto refresh every 10s')),
                 E(
                     'button',
                     {
                         class: 'btn cbi-button wr-apps-refresh',
-                        click: function () {
-                            self.refresh();
+                        click: function (ev) {
+                            var btn = ev && ev.target ? ev.target : null;
+                            if (!btn || btn.disabled) return;
+                            var label = btn.textContent;
+                            btn.disabled = true;
+                            btn.textContent = _('Refreshing...');
+                            self.refresh(null, true)
+                                .then(function () {
+                                    btn.disabled = false;
+                                    btn.textContent = label;
+                                    if (self.ac && self.ac.ok)
+                                        wr.notify('success', _('Refreshed'));
+                                    else
+                                        wr.notify(
+                                            'danger',
+                                            _('App statistics are unavailable.'),
+                                        );
+                                })
+                                .catch(function () {
+                                    btn.disabled = false;
+                                    btn.textContent = label;
+                                    wr.notify(
+                                        'danger',
+                                        _('Failed') + ': ' + _('request rejected'),
+                                    );
+                                });
                         },
                     },
                     _('Refresh'),
@@ -2275,12 +2295,16 @@ return view.extend({
         dom.content(this.bodyEl, [
             slots.header,
             slots.live,
-            E('div', { class: 'wr-apps-dashboard' }, [
-                E('div', { class: 'wr-apps-col' }, [slots.overview, slots.ranking]),
-                E('div', { class: 'wr-apps-col' }, [slots.control, slots.deviceRank]),
+            E('div', { class: 'wr-apps-grid' }, [
+                slots.overview,
+                slots.category,
+                slots.ranking,
+                slots.deviceRank,
+                slots.control,
+                slots.trend,
+                slots.devices,
+                slots.time,
             ]),
-            E('div', { class: 'wr-apps-insights' }, [slots.category, slots.trend]),
-            E('div', { class: 'wr-apps-bottom' }, [slots.devices, slots.time]),
             E(
                 'div',
                 { class: 'wr-appctl-tip' },

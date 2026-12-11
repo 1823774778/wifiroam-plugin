@@ -1850,11 +1850,6 @@ input.wr-switch-input:checked {
     color: var(--wr-muted);
     font-size: 0.78em;
 }
-.wr-apps-grid {
-    display: grid;
-    gap: 0.9em;
-    grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
-}
 .wr-apps-rank-row {
     align-items: center;
     display: grid;
@@ -2075,11 +2070,6 @@ input.wr-switch-input:checked {
     flex-wrap: wrap;
     gap: 0.5em;
 }
-@media (max-width: 900px) {
-    .wr-apps-grid {
-        grid-template-columns: minmax(0, 1fr);
-    }
-}
 @media (max-width: 700px) {
     .wr-apps-app-row {
         grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
@@ -2144,38 +2134,18 @@ input.wr-switch-input:checked {
     font-size: 12.5px;
     padding: 0.28em 0.8em;
 }
-.wr-apps-dashboard {
-    align-items: start;
+.wr-apps-grid {
     display: grid;
     gap: 1em;
-    grid-template-columns: minmax(0, 1.65fr) minmax(280px, 1fr);
-}
-.wr-apps-col {
-    display: flex;
-    flex-direction: column;
-    gap: 1em;
-    min-width: 0;
-}
-.wr-apps-insights {
-    display: grid;
-    gap: 1em;
-    grid-template-columns: minmax(0, 1.65fr) minmax(280px, 1fr);
-}
-.wr-apps-bottom {
-    align-items: stretch;
-    display: grid;
-    gap: 1em;
-    grid-template-columns: minmax(0, 1.65fr) minmax(280px, 1fr);
+    grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 .wr-apps-slot {
     min-width: 0;
 }
-.wr-apps-insights .wr-apps-slot,
-.wr-apps-bottom .wr-apps-slot {
+.wr-apps-grid .wr-apps-slot {
     display: flex;
 }
-.wr-apps-insights .wr-apps-slot > .wr-apps-panel,
-.wr-apps-bottom .wr-apps-slot > .wr-apps-panel {
+.wr-apps-grid .wr-apps-slot > .wr-apps-panel {
     flex: 1 1 auto;
 }
 .wr-apps-donut-row {
@@ -2334,6 +2304,28 @@ input.wr-switch-input:checked {
 }
 .wr-apps-time-editor,
 .wr-apps-time-rules {
+    min-width: 0;
+}
+.wr-apps-time-editor .wr-sched-row {
+    align-items: center;
+    display: grid;
+    gap: 0.5em 0.7em;
+    grid-template-columns: 5.5em minmax(0, 1fr);
+    margin-bottom: 0.55em;
+}
+.wr-apps-time-editor .wr-sched-row > label {
+    color: var(--wr-muted);
+    font-size: 12.5px;
+    white-space: nowrap;
+}
+.wr-apps-time-range {
+    align-items: center;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.45em;
+}
+.wr-apps-time-range input[type='time'] {
+    flex: 1 1 8em;
     min-width: 0;
 }
 .wr-apps-scope-tabs {
@@ -2813,9 +2805,7 @@ input.wr-switch-input:checked {
     padding: 0 0.65em;
 }
 @media (max-width: 900px) {
-    .wr-apps-dashboard,
-    .wr-apps-insights,
-    .wr-apps-bottom {
+    .wr-apps-grid {
         grid-template-columns: minmax(0, 1fr);
     }
 }

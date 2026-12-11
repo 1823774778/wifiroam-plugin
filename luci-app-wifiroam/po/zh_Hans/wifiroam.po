@@ -1710,10 +1710,13 @@ msgstr "对全部已连接设备生效。"
 
 
 msgid "Global schedules apply to all connected devices; selected-device schedules apply only to the chosen devices."
-msgstr "全局计划对所有已连接设备生效；选择设备计划仅对所选设备生效。"
+msgstr "全局计划对所有已连接设备生效；设备计划仅对所选设备生效。"
 
 msgid "Search device"
 msgstr "搜索设备"
 
 msgid "All selected devices will use this schedule."
 msgstr "所选设备将统一使用该时段。"
+
+msgid "Refreshed"
+msgstr "已刷新"
