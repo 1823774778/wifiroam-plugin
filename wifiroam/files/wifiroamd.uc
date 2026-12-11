@@ -71,7 +71,7 @@ const GUEST_DEFAULT_SSID = "Guest";
 const GUEST_SEC_PREFIX = "wifiroam_guest_";
 const GUEST_NFT_TABLE = "wifiroam_guest";
 // 协议/行为版本：LuCI 侧要求一致，不一致时「重启」会自动 stop+start 修复
-const DAEMON_VERSION = 5;
+const DAEMON_VERSION = 6;
 
 const ROAM_KEYS = [
 	"ieee80211r", "mobility_domain", "ft_over_ds", "ft_psk_generate_local",
@@ -1298,7 +1298,9 @@ function pair_firewall_sync() {
 	}
 	if (changed) {
 		cur.commit("firewall");
-		cmd_output("/etc/init.d/firewall reload >/dev/null 2>&1");
+		// 异步重载：fw4 在部分机型上要几秒，同步执行会阻塞守护进程
+		// 启动/ubus 注册，期间所有页面请求都会一直转圈。
+		cmd_output("( /etc/init.d/firewall reload >/dev/null 2>&1 ) &");
 	}
 }
 
@@ -6313,8 +6315,18 @@ let api_obj = {
 				socket.SOCK_STREAM | socket.SOCK_NONBLOCK, 0);
 			if (!addr || !sock) return { ok: false, error: "socket" };
 			sock.connect(addr);
-			let done = false;
+			let done = false, closed = false;
 			let chan = null;
+			// 不能在 channel 回调里直接 disconnect：ubus 通道还在处理
+			// 当前响应，立即释放会踩到已释放的对象，导致守护进程崩溃、
+			// procd 5 秒后重新拉起（页面一直转圈）。
+			function close_chan() {
+				if (closed) return;
+				closed = true;
+				let c = chan;
+				chan = null;
+				if (c) { try { c.disconnect(); } catch (e) {} }
+			}
 			chan = libubus.open_channel(sock,
 				function(req2) {
 					if (req2.type == "hello" && chan) {
@@ -6334,23 +6346,26 @@ let api_obj = {
 										push_event("paired", d.mac, d.ip);
 										delete state.discovered[mn];
 									}
-									chan.disconnect();
+									uloop.timer(0, close_chan);
 								},
 								cb: function(rc) {
-									// 成功时 data_cb 已处理并断开；仅失败时兜底断开
-									if (rc != 0 && chan)
-										try { chan.disconnect(); } catch (e) {}
+									// 成功时 data_cb 已处理；仅失败时兜底关闭
+									if (rc != 0)
+										uloop.timer(0, close_chan);
 								},
 							});
 						} catch (e) {
-							try { chan.disconnect(); } catch (e2) {}
+							uloop.timer(0, close_chan);
 						}
 					}
 					return 0;
 				},
-				function() {});
+				function() { done = true; closed = true; chan = null; });
 			uloop.timer(8000, function() {
-				if (!done && chan) { try { chan.disconnect(); } catch (e) {} }
+				if (!done) {
+					done = true;
+					close_chan();
+				}
 			});
 			return { ok: true, ip: d.ip };
 		},
