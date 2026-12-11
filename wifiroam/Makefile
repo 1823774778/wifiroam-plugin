@@ -4,7 +4,7 @@ PKG_NAME:=wifiroam
 PKG_VERSION:=0.1.0
 # 发布号与 luci-app-wifiroam / 中文语言包共用，统一从 1 开始；
 # 用 scripts/bump-release.sh 同步递增这三个包。
-PKG_RELEASE:=16
+PKG_RELEASE:=17
 PKG_LICENSE:=GPL-2.0-or-later
 
 include $(INCLUDE_DIR)/package.mk
@@ -14,14 +14,14 @@ define Package/wifiroam
   CATEGORY:=Network
   SUBMENU:=Wireless
   TITLE:=WiFi seamless roaming orchestration daemon (802.11k/v/r)
-  DEPENDS:=+ucode +ucode-mod-ubus +ucode-mod-uloop +ucode-mod-socket +ucode-mod-fs +ucode-mod-uci +ucode-mod-digest +relayd
+  DEPENDS:=+ucode +ucode-mod-ubus +ucode-mod-uloop +ucode-mod-socket +ucode-mod-fs +ucode-mod-uci +ucode-mod-digest
 endef
 
 define Package/wifiroam/description
   Lightweight multi-AP controller/agent daemon for OpenWrt.
   Provides AP discovery, topology aggregation, client tracking and
-  centralized 802.11k/v/r seamless roaming configuration with wired
-  backhaul support. Managed through luci-app-wifiroam.
+  centralized 802.11k/v/r seamless roaming configuration with WDS
+  wireless backhaul support. Managed through luci-app-wifiroam.
 endef
 
 define Package/wifiroam/conffiles

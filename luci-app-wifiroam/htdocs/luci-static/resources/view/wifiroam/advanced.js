@@ -365,13 +365,11 @@ return view.extend({
         function capText(m) {
             return (cc[m] && cc[m].reason) || _('Unavailable');
         }
-        // 自动回程使用 relayd：WDS 在 ath11k/NSS 等固件上 4addr 数据面
-        // 不可靠（关联成功但桥接报文不通），不参与自动选择；802.11s 同样
-        // 因 mesh vdev 可能返回 -95 而移除。WDS 允许手动选择。
-        var MODES = ['wds', 'relayd'];
+        // 无线回程只保留 WDS：relayd 已移除，802.11s 仅保留手动写入。
+        var MODES = ['wds'];
         function autoMode() {
             if (!caps.wireless) return 'wired_only';
-            if (capOk('relayd')) return 'relayd';
+            if (capOk('wds')) return 'wds';
             return 'wired_only';
         }
         function modeLabel(m) {
@@ -379,7 +377,6 @@ return view.extend({
                 {
                     mesh: _('802.11s Mesh'),
                     wds: _('WDS'),
-                    relayd: _('Relay (relayd)'),
                     wired_only: _('Wired only'),
                 }[m] || m
             );
@@ -449,11 +446,9 @@ return view.extend({
                     ? _('Mesh backhaul: both ends must use the same channel and subnet; 802.11r is supported; single-hop throughput is roughly halved.')
                     : m === 'wds'
                       ? _('WDS backhaul: the main AP runs an AP (WDS) interface and sub APs join as Client (WDS); both ends enable 4-address frames. Sub APs with a working cable automatically pause the wireless uplink to avoid L2 loops. Saving restarts Wi-Fi briefly.')
-                      : m === 'relayd'
-                        ? _('Relayd backhaul: the main AP runs a hidden AP, the sub AP joins as a client and relayd bridges the link at layer 2. Requires AP+STA concurrency.')
-                        : m === 'wired_only'
-                          ? _('This device has no usable wireless backhaul; use a wired uplink.')
-                          : _('Automatically picks Relayd → Wired only based on runtime capabilities; WDS can be selected manually. Saving restarts Wi-Fi briefly.');
+                      : m === 'wired_only'
+                        ? _('This device has no usable wireless backhaul; use a wired uplink.')
+                        : _('Automatically picks WDS → Wired only based on runtime capabilities. Saving restarts Wi-Fi briefly.');
             descEl.textContent = desc;
         }
         bhMode.addEventListener('change', refreshMode);

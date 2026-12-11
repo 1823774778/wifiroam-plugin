@@ -547,9 +547,6 @@ msgstr "802.11s 网状网"
 msgid "WDS"
 msgstr "WDS"
 
-msgid "Relay (relayd)"
-msgstr "中继（relayd）"
-
 msgid "Wired only"
 msgstr "仅有线"
 
@@ -568,14 +565,11 @@ msgstr "不可用"
 msgid "Mesh backhaul: both ends must use the same channel and subnet; 802.11r is supported; single-hop throughput is roughly halved."
 msgstr "Mesh 回程：两端必须使用同一信道和同一网段，支持 802.11r，单跳吞吐约减半。"
 
-msgid "Relayd backhaul: the main AP runs a hidden AP, the sub AP joins as a client and relayd bridges the link at layer 2. Requires AP+STA concurrency."
-msgstr "relayd 回程：主路由运行隐藏 AP，子路由以客户端接入，再由 relayd 在二层桥接。需要射频支持 AP+STA 并发。"
-
 msgid "This device has no usable wireless backhaul; use a wired uplink."
 msgstr "本机没有可用的无线回程方式，请使用有线回程。"
 
-msgid "Automatically picks Relayd → Wired only based on runtime capabilities; WDS can be selected manually. Saving restarts Wi-Fi briefly."
-msgstr "根据运行时能力自动选择 relayd → 仅有线；WDS 可手动选择。保存后 Wi-Fi 会短暂重启。"
+msgid "Automatically picks WDS → Wired only based on runtime capabilities. Saving restarts Wi-Fi briefly."
+msgstr "根据运行时能力自动选择 WDS → 仅有线。保存后 Wi-Fi 会短暂重启。"
 
 msgid "No wireless radio detected; only wired backhaul is available."
 msgstr "未检测到无线网卡，仅支持有线回程。"

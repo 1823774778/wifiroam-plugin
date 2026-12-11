@@ -11,7 +11,7 @@
 - **网络拓扑可视化**：LuCI 中以树状拓扑展示主路由、子路由和终端设备，内置 101 款路由器型号图片，支持设备厂商 OUI 识别、设备图标、信号强度着色和实时上下行速率。
 - **802.11k/v/r 无缝漫游**：集中配置 FT（802.11r）快速切换、FT over DS、802.11k 邻居/信标报告和 802.11v BSS Transition；提供激进/均衡/保守三档 RSSI 引导阈值，并在终端入网稳定后才允许引导，避免乒乓切换；连续引导无果时强制断开一次，防止终端长期粘滞。
 - **漫游配置一致性校验**：CAP 下发配置时携带版本号和内容签名，SAP 回报本地实际生效的 k/v/r 状态；配置未确认或版本不一致时在页面明确提示。
-- **无线回程（Backhaul）**：默认使用 relayd 中继（主 AP 创建隐藏回程 SSID，子 AP 以客户端方式接入并由 relayd 做二层中继）；WDS/802.11s 保留为手动模式；子 AP 检测到有线连通时自动暂停无线回程，避免二层环路。
+- **无线回程（Backhaul）**：使用 WDS（主 AP 创建隐藏的 WDS 回程接口，子 AP 以 Client (WDS) 接入，两端启用 4 地址帧）；子 AP 检测到有线连通时自动暂停无线回程，避免二层环路。
 - **访客网络**：每台 AP 建立独立访客子网、DHCP 和防火墙隔离区，支持开放/加密、按终端下行限速、允许访问内网的开关以及仅在规定时段开放。
 - **统一 Wi-Fi 设置**：在主 AP 上统一修改 2.4G/5G 的 SSID 与密码，自动同步到所有成员 AP，支持多频段合一。
 - **硬件加速开关**：由主路由统一控制，子路由只读不可操作；下发后显示各 AP 的最近应用结果。
@@ -21,17 +21,17 @@
 
 ### 无线回程：能力探测与自动降级
 
-回程方式由运行时能力决定，自动模式按 **relayd → 仅有线** 选择。WDS 与 802.11s 暂不参与自动选择：WDS 在 ath11k/NSS 一类固件上 4addr 数据面不可靠（关联成功但桥接报文不通），802.11s 创建 mesh vdev 可能返回 `-95 (EOPNOTSUPP)`；WDS 可在界面手动选择，802.11s 仍只支持直接写 `mode=mesh`：
+回程方式由运行时能力决定，自动模式按 **WDS → 仅有线** 选择。802.11s 不参与自动选择（创建 mesh vdev 可能返回 `-95 (EOPNOTSUPP)`），只支持直接写 `mode=mesh`：
 
-- 探测来源：`iw phy` 的接口模式与接口组合、`/sys/class/ieee80211`、驱动名、wpad 变体、relayd 组件与配置模板。
-- 结果缓存到 `/etc/wifiroam/caps.json`；探测规则版本、内核、无线 PHY、驱动名或 wpad/relayd 组件的时间戳变化时自动失效重算，装完 `wpad-mesh`、`relayd` 刷新页面即可生效。
-- WDS 要求驱动声明 AP 接口，且 SAP 侧的接口组合支持 AP+STA 并发（不强制要求 AP/VLAN）；ath11k/ath10k 的 4addr 标记为高风险，最终由应用后的数据面自检判定。驱动未上报接口组合信息时也不据此否决 mesh/relayd。
-- 界面只列出本机探测可用的方式，不可用的不显示；relayd 不可用时自动退到仅有线。
-- 应用后自检（relayd 看 SAP 侧进程与链路；手动 WDS 看链路/station；SAP 的 lan 还需要从 CAP 网段拿到 DHCP 地址）约 60s 内完成，失败会标记该方式不可用，CAP 与 SAP 各自本地降级（拔掉网线的 SAP 已失去 CAP 控制通道，必须自行完成降级），两端按同一优先顺序收敛。
-- 无线回程时 br-lan 可能没有物理口 carrier，中继 AP 模式会给 lan 设置 `force_link=1`，自检发现 lan 无地址时还会兜底 `ifup lan` / `ifup wifiroam_bh` 并重启 relayd。
+- 探测来源：`iw phy` 的接口模式与接口组合、`/sys/class/ieee80211`、驱动名、wpad 变体。
+- 结果缓存到 `/etc/wifiroam/caps.json`；探测规则版本、内核、无线 PHY、驱动名或 wpad 组件的时间戳变化时自动失效重算，装完 `wpad-mesh` 刷新页面即可生效。
+- WDS 要求驱动声明 AP 接口，且 SAP 侧的接口组合支持 AP+STA 并发（不强制要求 AP/VLAN）；ath11k/ath10k 的 4addr 标记为高风险，最终由应用后的数据面自检判定。驱动未上报接口组合信息时也不据此否决 mesh/wds。
+- 界面只列出本机探测可用的方式，不可用的不显示；WDS 不可用时自动退到仅有线。
+- 应用后自检（WDS 看链路/station 与 SAP 侧数据面；SAP 的 lan 还需要从 CAP 网段拿到 DHCP 地址）约 60s 内完成，失败会标记该方式不可用，CAP 与 SAP 各自本地降级（拔掉网线的 SAP 已失去 CAP 控制通道，必须自行完成降级），两端按同一优先顺序收敛。
+- 无线回程时 br-lan 可能没有物理口 carrier，中继 AP 模式会给 lan 设置 `force_link=1`，自检发现 lan 无地址时还会兜底 `ifup lan`。
 - 有线在位时 SAP 的无线 STA 会被主动暂停，此时不做自检也不判失败；拔线后通过端口 carrier 与 FDB 新鲜度立即恢复，不必等 bridge ageing（默认 300s）；CAP 侧成员全部走有线时同样跳过，避免把「子路由插着网线」误判成无线回程不可用。
-- mesh 使用 WPA3-SAE（OpenWrt 的 802.11s 加密兼容表只接受 SAE），由 CAP 固定信道并随回程配置下发，保证两端同信道；手动 WDS 同样由 CAP 固定并下发回程信道；单 radio 设备会复用主 radio，可能触发主 Wi-Fi 短时重启。
-- relayd 组件存在但缺少 `/etc/config/relayd` 时会自动生成最小配置模板；手动选择的回程方式不会被能力探测否决，仍会下发并由运行时自检判定。
+- mesh 使用 WPA3-SAE（OpenWrt 的 802.11s 加密兼容表只接受 SAE），由 CAP 固定信道并随回程配置下发，保证两端同信道；WDS 同样由 CAP 固定并下发回程信道；单 radio 设备会复用主 radio，可能触发主 Wi-Fi 短时重启。
+- 手动选择的回程方式不会被能力探测否决，仍会下发并由运行时自检判定。
 - 没有无线网卡（如 x86 软路由）时自动判定为仅有线回程。
 
 ## 工作原理
@@ -166,8 +166,7 @@ apk add --allow-untrusted ./*ucode-mod-socket*.apk ./*wifiroam*.apk
 
 - OpenWrt 24.10（opkg/ipk）或 25.12（apk）及以上
 - `ucode` 及 `ucode-mod-ubus`、`ucode-mod-uloop`、`ucode-mod-socket`、`ucode-mod-fs`、`ucode-mod-uci`、`ucode-mod-digest`
-- `relayd`（无线回程中继；已作为 wifiroam 依赖自动安装）
-- `wpad`（需包含 802.11r/802.11k/802.11v 支持）
+- `wpad`（需包含 802.11r/802.11k/802.11v 支持；WDS 回程另需驱动支持 4 地址帧）
 - LuCI（JS 视图模式）
 
 ## 配置与数据

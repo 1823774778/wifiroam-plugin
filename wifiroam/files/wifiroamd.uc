@@ -75,7 +75,7 @@ const GUEST_DEFAULT_SSID = "Guest";
 const GUEST_SEC_PREFIX = "wifiroam_guest_";
 const GUEST_NFT_TABLE = "wifiroam_guest";
 // 协议/行为版本：LuCI 侧要求一致，不一致时「重启」会自动 stop+start 修复
-const DAEMON_VERSION = 17;
+const DAEMON_VERSION = 18;
 
 const ROAM_KEYS = [
 	"ieee80211r", "mobility_domain", "ft_over_ds", "ft_psk_generate_local",
@@ -131,6 +131,7 @@ let state = {
 	roam_ver_applied: 0,
 	backhaul_ver_applied: 0,
 	backhaul_check_ts: 0,    // CAP: 上次无线回程离线自检时间
+	bh_migrated: false,      // 启动时是否发生过 relayd → WDS 配置迁移
 	revoked: {},             // CAP: macnorm -> ts，已被删除的子AP
 	steer_last: {},     // macnorm -> 上次 BSS Transition 引导时间
 	steer_tries: {},    // macnorm -> 连续引导无果次数
@@ -292,26 +293,50 @@ function roam_sig(r) {
 		r.rssi_threshold ?? rssi_preset(r.rssi_profile)));
 }
 
+// 旧配置迁移：早期版本没有 backhaul.mode，补成 auto；
+// relayd 回程已下线，保留 relayd 的配置一次性改成 WDS 并重新下发，
+// 否则残留的 relayd 形态回程接口不会带 wds/4addr，升级后建不起链路。
 function backhaul_migrate() {
 	let cur = uci.cursor();
 	cur.load("wifiroam");
-	if (cur.get("wifiroam", "backhaul") == null) return;
-	if (cur.get("wifiroam", "backhaul", "mode") != null) return;
-	cur.set("wifiroam", "backhaul", "mode", "auto");
+	if (cur.get("wifiroam", "backhaul") == null) return false;
+	let mode = cur.get("wifiroam", "backhaul", "mode");
+	if (mode == null) {
+		cur.set("wifiroam", "backhaul", "mode", "auto");
+		cur.commit("wifiroam");
+		log("migrated backhaul mode to auto");
+		return false;
+	}
+	let active = cur.get("wifiroam", "backhaul", "active_mode") ?? "";
+	if (mode != "relayd" && active != "relayd") return false;
+	if (mode == "relayd") cur.set("wifiroam", "backhaul", "mode", "wds");
+	if (active == "relayd")
+		cur.set("wifiroam", "backhaul", "active_mode", "wds");
 	cur.commit("wifiroam");
-	log("migrated backhaul mode to auto");
+	log("migrated backhaul mode relayd -> wds");
+	return (cur.get("wifiroam", "backhaul", "enabled") ?? "0") == "1";
 }
 
 function current_backhaul_cfg() {
 	let cur = uci.cursor();
 	cur.load("wifiroam");
+	let mode = cur.get("wifiroam", "backhaul", "mode") ?? "auto";
+	let active = cur.get("wifiroam", "backhaul", "active_mode") ?? "";
+	// relayd 回程已下线：旧配置里的 relayd 一律迁移到 WDS，
+	// 避免升级后拿到一个不再有下发分支的模式。
+	if (mode != "auto" && mode != "mesh" && mode != "wds" &&
+	    mode != "wired_only")
+		mode = "wds";
+	if (active != "" && active != "mesh" && active != "wds" &&
+	    active != "wired_only")
+		active = "wds";
 	return {
 		enabled: cur.get("wifiroam", "backhaul", "enabled") == "1",
 		ssid: cur.get("wifiroam", "backhaul", "ssid") ?? BACKHAUL_DEFAULT_SSID,
 		key: cur.get("wifiroam", "backhaul", "key") ?? "",
 		device: cur.get("wifiroam", "backhaul", "device") ?? "",
-		mode: cur.get("wifiroam", "backhaul", "mode") ?? "auto",
-		active_mode: cur.get("wifiroam", "backhaul", "active_mode") ?? "",
+		mode: mode,
+		active_mode: active,
 		channel: cur.get("wifiroam", "backhaul", "channel") ?? "",
 		band: cur.get("wifiroam", "backhaul", "band") ?? "",
 		config_ver: int(cur.get("wifiroam", "backhaul", "config_ver") ?? "0"),
@@ -3359,7 +3384,7 @@ function select_backhaul_mode(caps, requested) {
 	if (requested && requested != "auto") {
 		return backhaul_mode_ok(caps, requested) ? requested : null;
 	}
-	// 无线回程只保留 WDS：relayd 已移除，mesh 仅保留手动模式。
+	// 无线回程只保留 WDS，mesh 仅保留手动模式。
 	if (backhaul_mode_ok(caps, "wds")) return "wds";
 	return "wired_only";
 }
@@ -3409,7 +3434,7 @@ function backhaul_ifname() {
 	return "";
 }
 
-// 退出组网：删掉 CAP 下发的无线回程接口与 relayd 残留，回到未配对状态
+// 退出组网：删掉 CAP 下发的无线回程接口，回到未配对状态
 function sap_backhaul_clear() {
 	let cur = uci.cursor();
 	cur.load("wireless");
@@ -3429,11 +3454,16 @@ function sap_backhaul_clear() {
 
 function apply_backhaul_local(bh, role) {
 	let requested = bh.mode ?? "auto";
+	// 已下线的模式（relayd）不再有下发分支，统一按 WDS 处理
+	if (requested != "auto" && requested != "mesh" && requested != "wds" &&
+	    requested != "wired_only")
+		requested = "wds";
 	let caps = backhaul_caps(false);
 	let mode = requested;
 	if (mode == "auto") {
-		if (role == "sap" && (bh.active_mode ?? "") != "")
-			mode = bh.active_mode;
+		let active = bh.active_mode ?? "";
+		if (role == "sap" && (active == "mesh" || active == "wds"))
+			mode = active;
 		else
 			mode = select_backhaul_mode(caps, "auto") ?? "wired_only";
 	}
@@ -3455,16 +3485,15 @@ function apply_backhaul_local(bh, role) {
 			return { ok: false, error: "no_channel" };
 	}
 
-	// 切换前清掉所有模式遗留字段，避免 mesh/wds/relayd 互相污染
+	// 切换前清掉所有模式遗留字段，避免 mesh/wds 互相污染
 	for (let k in [ "device", "mode", "ssid", "mesh_id", "mesh_fwding",
 	                "encryption", "key", "network", "wds", "hidden",
 	                "disabled", "ifname" ])
 		if (exists) cur.delete("wireless", BACKHAUL_SECTION, k);
 
-	let ok = true, relay_err = null;
+	let ok = true;
 	if (!bh.enabled || mode == "wired_only") {
 		if (exists) cur.delete("wireless", BACKHAUL_SECTION);
-		backhaul_relay_cleanup(cur);
 	} else {
 		if (!exists) {
 			if (!cur.set("wireless", BACKHAUL_SECTION, "wifi-iface"))
@@ -3521,7 +3550,7 @@ function apply_backhaul_local(bh, role) {
 		dev != null ? dev : (bh.device ?? ""));
 	wc.set("wifiroam", "backhaul", "channel",
 		(mode == "mesh" || mode == "wds") ? ch : "");
-	// SAP 需要按 CAP 选择的频段挑 radio；wds/relayd 也要下发 band
+	// SAP 需要按 CAP 选择的频段挑 radio；WDS 也要下发 band
 	wc.set("wifiroam", "backhaul", "band",
 		mode == "wired_only" ? "" : band);
 	wc.set("wifiroam", "backhaul", "config_ver", "" + ver);
@@ -3540,10 +3569,10 @@ function apply_backhaul_local(bh, role) {
 		        (mode == "mesh" || mode == "wds") ? " ch=" + ch : ""));
 	return { ok: ok, ver, mode, channel: ch, band,
 	         fallback: mode != requested,
-	         error: ok ? null : (relay_err ?? "relayd_template") };
+	         error: ok ? null : "backhaul_apply" };
 }
 
-// 数据面验证：WDS/relayd 关联成功不代表二层桥接可用。SAP 只有在 lan
+// 数据面验证：WDS 关联成功不代表二层桥接可用。SAP 只有在 lan
 // 从 CAP 网段拿到 DHCP 地址时才算真正可用；CAP 侧无法直接验证，交给
 // SAP 自检和断链后的定期强制自检。
 function ipv4_same_subnet(ip, net_ip, mask) {
@@ -6118,7 +6147,7 @@ relay_mode_apply = function() {
 	relay_backup_save("fallback");
 	cur.set("network", "lan", "proto", "dhcp");
 	// 无线回程时 br-lan 可能没有物理口 carrier；force_link 保证
-	// lan 的 DHCP 客户端仍会启动，由 relayd 把请求转发给 CAP。
+	// lan 的 DHCP 客户端仍会启动，请求经 WDS 桥接到 CAP。
 	cur.set("network", "lan", "force_link", "1");
 	for (let k in [ "ipaddr", "netmask", "gateway", "dns",
 	                "broadcast", "ip6addr", "ip6gw" ])
@@ -6175,7 +6204,7 @@ sap_relay_ensure = function() {
 		return relay_mode_apply();
 	}
 	// 无线回程时 br-lan 可能没有物理口 carrier；force_link 让 lan 的
-	// DHCP 客户端保持运行，由 relayd 把请求转发给 CAP。
+	// DHCP 客户端保持运行，请求经 WDS 桥接到 CAP。
 	let net_changed = false;
 	if ((cur.get("network", "lan", "force_link") ?? "0") != "1") {
 		cur.set("network", "lan", "force_link", "1");
@@ -6346,8 +6375,16 @@ function main() {
 	alias_load();
 	revoked_load();
 	devlist_load();
-	backhaul_migrate();
+	state.bh_migrated = backhaul_migrate();
 	detect_self();
+	// relayd → WDS 迁移后按新方式重新下发（延迟等 wifi 初始化完成）
+	if (state.bh_migrated) {
+		uloop.timer(8000, function() {
+			let bh = current_backhaul_cfg();
+			bh.config_ver = (bh.config_ver ?? 0) + 1;
+			apply_backhaul_local(bh, state.cfg.role);
+		});
+	}
 	// 启动时兜底：已配对的子路由若仍是静态 lan，补跑中继 AP 模式
 	if (state.cfg.role == "sap")
 		uloop.timer(5000, sap_relay_ensure);
