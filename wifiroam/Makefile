@@ -4,7 +4,7 @@ PKG_NAME:=wifiroam
 PKG_VERSION:=0.1.0
 # 发布号与 luci-app-wifiroam / 中文语言包共用，统一从 1 开始；
 # 用 scripts/bump-release.sh 同步递增这三个包。
-PKG_RELEASE:=7
+PKG_RELEASE:=8
 PKG_LICENSE:=GPL-2.0-or-later
 
 include $(INCLUDE_DIR)/package.mk
@@ -14,7 +14,7 @@ define Package/wifiroam
   CATEGORY:=Network
   SUBMENU:=Wireless
   TITLE:=WiFi seamless roaming orchestration daemon (802.11k/v/r)
-  DEPENDS:=+ucode +ucode-mod-ubus +ucode-mod-uloop +ucode-mod-socket +ucode-mod-fs +ucode-mod-uci +ucode-mod-digest +libnetfilter-queue +libmnl +libnfnetlink +relayd
+  DEPENDS:=+ucode +ucode-mod-ubus +ucode-mod-uloop +ucode-mod-socket +ucode-mod-fs +ucode-mod-uci +ucode-mod-digest +relayd
 endef
 
 define Package/wifiroam/description
@@ -27,26 +27,15 @@ endef
 define Package/wifiroam/conffiles
 /etc/config/wifiroam
 /etc/wifiroam/aliases.json
-/etc/wifiroam/feature.cfg
-endef
-
-define Build/Compile
-	$(TARGET_CC) $(TARGET_CFLAGS) -I$(STAGING_DIR)/usr/include \
-		-o $(PKG_BUILD_DIR)/wifiroam-dpi ./src/wifiroam-dpi.c \
-		-L$(STAGING_DIR)/usr/lib -lnetfilter_queue -lmnl -lnfnetlink
 endef
 
 define Package/wifiroam/install
 	$(INSTALL_DIR) $(1)/usr/share/wifiroam
 	$(INSTALL_BIN) ./files/wifiroamd.uc $(1)/usr/share/wifiroam/wifiroamd.uc
-	$(INSTALL_DIR) $(1)/usr/sbin
-	$(INSTALL_BIN) $(PKG_BUILD_DIR)/wifiroam-dpi $(1)/usr/sbin/wifiroam-dpi
 	$(INSTALL_DIR) $(1)/etc/init.d
 	$(INSTALL_BIN) ./files/wifiroam.init $(1)/etc/init.d/wifiroam
 	$(INSTALL_DIR) $(1)/etc/config
 	$(INSTALL_CONF) ./files/wifiroam.config $(1)/etc/config/wifiroam
-	$(INSTALL_DIR) $(1)/etc/wifiroam
-	$(INSTALL_CONF) ./files/feature.cfg $(1)/etc/wifiroam/feature.cfg
 	$(INSTALL_DIR) $(1)/lib/upgrade/keep.d
 	$(INSTALL_DATA) ./files/wifiroam.keep $(1)/lib/upgrade/keep.d/wifiroam
 endef

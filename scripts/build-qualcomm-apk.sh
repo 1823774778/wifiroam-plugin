@@ -150,7 +150,7 @@ add_local_packages() {
     ./scripts/feeds update -i
     ./scripts/feeds install -f luci-app-wifiroam
     ./scripts/feeds install -a -p luci
-    ./scripts/feeds install ucode libmnl libnfnetlink libnetfilter-queue
+    ./scripts/feeds install ucode
 }
 
 configure_build() {
@@ -181,9 +181,6 @@ build_all() {
         fi
     }
 
-    build package/feeds/base/libmnl/compile
-    build package/feeds/base/libnfnetlink/compile
-    build package/feeds/packages/libnetfilter-queue/compile
     build package/feeds/base/ucode/compile
     build package/wifiroam/compile
     build package/feeds/luci/luci-app-wifiroam/compile

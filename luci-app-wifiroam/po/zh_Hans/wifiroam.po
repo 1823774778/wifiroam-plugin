@@ -130,9 +130,6 @@ msgstr "在线时间"
 msgid "Edit name"
 msgstr "编辑名称"
 
-msgid "Usage stats"
-msgstr "上网统计"
-
 msgid "Yesterday"
 msgstr "昨日"
 
@@ -142,14 +139,8 @@ msgstr "过去七天"
 msgid "%dh"
 msgstr "%d小时"
 
-msgid "No app usage yet"
-msgstr "暂无应用使用记录"
-
 msgid "Traffic"
 msgstr "流量"
-
-msgid "Other apps"
-msgstr "其他应用（未识别）"
 
 msgid "Video"
 msgstr "视频"
@@ -688,9 +679,6 @@ msgstr "运行中的 wifiroamd 版本与当前界面不一致，点击「重启�
 msgid "Version mismatch persists after repair. Please update the plugin packages."
 msgstr "自动修复后版本仍不一致，请更新插件软件包。"
 
-msgid "App Usage & Access Control"
-msgstr "应用使用与访问控制"
-
 msgid "Enable"
 msgstr "启用"
 
@@ -712,26 +700,14 @@ msgstr "允许"
 msgid "Blocked"
 msgstr "禁止"
 
-msgid "In use"
-msgstr "正在使用"
-
 msgid "Saved"
 msgstr "已保存"
 
 msgid "unknown"
 msgstr "未知错误"
 
-msgid "Configure app control on the main AP"
-msgstr "请在主 AP 上配置应用访问控制"
-
 msgid "Cannot reach wifiroamd"
 msgstr "无法连接 wifiroamd 服务"
-
-msgid "Turn on app control to collect usage and enforce rules"
-msgstr "开启应用控制后才会统计使用时长并执行规则"
-
-msgid "Identified by DNS lookups; encrypted DNS may bypass detection."
-msgstr "基于 DNS 解析识别，使用加密 DNS 的应用可能漏统计或拦截无效。"
 
 msgid "Hardware Acceleration (flow offloading)"
 msgstr "硬件加速（flow offloading）"
@@ -739,8 +715,8 @@ msgstr "硬件加速（flow offloading）"
 msgid "Enable flow offloading"
 msgstr "启用 flow offloading"
 
-msgid "When enabled, established connections bypass the firewall rules used for app detection, so app usage statistics and per-app access control may be incomplete. Turn it off if app detection matters more than forwarding throughput."
-msgstr "开启后，已建立的连接会被 flowtable 接管，数据包绕过应用识别所用的防火墙规则，应用使用时长统计和访问控制可能不完整。若更看重应用识别，请关闭此功能。"
+msgid "Offloads established connections to the flowtable for higher forwarding throughput. Turn it off if some traffic cannot be handled correctly."
+msgstr "已建立的连接交由 flowtable 转发以提升转发性能；若出现部分流量处理异常，请关闭此功能。"
 
 msgid "Applies to all paired APs."
 msgstr "对所有已配对的 AP 生效。"
@@ -759,12 +735,6 @@ msgstr "已关闭硬件加速"
 
 msgid "Hardware acceleration is controlled by the main AP."
 msgstr "硬件加速由主路由统一控制。"
-
-msgid "App control is on; hardware acceleration stays paused."
-msgstr "应用管控已开启，硬件加速保持暂停。"
-
-msgid "Paused by app control to keep usage statistics complete."
-msgstr "应用管控开启期间已暂停硬件加速，以保证使用统计完整。"
 
 msgid "Expand"
 msgstr "展开"
@@ -920,27 +890,6 @@ msgstr "无密码（开放网络）"
 msgid "Please set a Wi-Fi password, or tick \"Open (no password)\""
 msgstr "请设置 Wi-Fi 密码，或勾选「开放网络（无密码）」"
 
-msgid "App Recognition & Statistics"
-msgstr "应用识别与统计"
-
-msgid "Precise mode (recommended)"
-msgstr "精准模式（推荐）"
-
-msgid "Locks DNS egress to this router so apps cannot bypass recognition via built-in HTTPDNS/DoH/DoT; counts usage time only when a window has real traffic (idle keep-alives ignored); expires DNS-to-app mapping in 30 minutes to avoid stale CDN attribution; suspends hardware flow offload while enabled so traffic counters stay complete (restored on disable)."
-msgstr "锁定 DNS 出口到本路由器，防止应用通过内置 HTTPDNS/DoH/DoT 绕过识别；仅在窗口内有真实流量时才计使用时长（锁屏保活不计）；DNS 与应用映射 30 分钟过期，避免 CDN 复用后仍误归属；开启期间挂起硬件流量卸载以保证计数完整（关闭后恢复）。"
-
-msgid "Precise mode enabled. Hardware flow offload was suspended to keep counters complete."
-msgstr "精准模式已开启。硬件流量卸载已挂起以保证计数完整。"
-
-msgid "Precise mode disabled. Reverted to the lenient mode."
-msgstr "精准模式已关闭，已恢复为宽松模式。"
-
-msgid "App recognition can only be configured on the main AP."
-msgstr "应用识别只能在主路由（CAP）上配置。"
-
-msgid "Enable \"App Usage & Access Control\" on the App Statistics page first."
-msgstr "请先在「应用统计」页开启「应用使用与访问控制」。"
-
 msgid "%d online / %d total"
 msgstr "%d 台在线 / 共 %d 台"
 
@@ -952,9 +901,6 @@ msgstr "当前允许"
 
 msgid "Auto (no pin)"
 msgstr "自动（不固定）"
-
-msgid "Blocked apps without usage in this period"
-msgstr "本时段无使用但已被禁止的应用"
 
 msgid "Blocked hours"
 msgstr "禁止上网时段"
@@ -998,9 +944,6 @@ msgstr "魔术包发送失败"
 msgid "Forced reconnect"
 msgstr "强制重连"
 
-msgid "For devices with blocked apps: drop QUIC (UDP 443) to force TCP/TLS fallback, block DNS queries that bypass this router, and block well-known DoH providers. Improves blocking accuracy at the cost of stricter traffic handling."
-msgstr "对于已封禁应用的设备：丢弃 QUIC（UDP 443）以强制回退到 TCP/TLS，拦截绕过本路由的 DNS 查询，并屏蔽常见 DoH 服务商。可提升拦截准确率，但流量处理会更严格。"
-
 msgid "Internet Schedule"
 msgstr "上网时段"
 
@@ -1042,9 +985,6 @@ msgstr "尚未下发任何配置。"
 
 msgid "No rule yet"
 msgstr "尚未设置规则"
-
-msgid "No usage"
-msgstr "无使用"
 
 msgid "Pairing request sent to"
 msgstr "配对请求已发送至"
@@ -1096,9 +1036,6 @@ msgstr "智能家居"
 
 msgid "Split"
 msgstr "拆分"
-
-msgid "Strict enforcement"
-msgstr "严格模式"
 
 msgid "The schedule applies to every recognized MAC address of this device."
 msgstr "该时段适用于此设备的所有已识别 MAC 地址。"
@@ -1302,32 +1239,8 @@ msgstr "拖动主路由/子路由到户型图中的对应区域，位置会自�
 msgid "Loading floor plan..."
 msgstr "正在加载户型图…"
 
-msgid "App Statistics"
-msgstr "应用统计"
-
-msgid "App usage time"
-msgstr "应用使用时长"
-
-msgid "Identified apps"
-msgstr "已识别应用"
-
-msgid "Total network traffic"
-msgstr "网络总流量"
-
 msgid "Active devices"
 msgstr "活跃设备"
-
-msgid "With app usage in this period"
-msgstr "本周期内有应用使用的设备"
-
-msgid "Blocked rules"
-msgstr "封禁规则"
-
-msgid "Device-app blocks"
-msgstr "设备-应用封禁数"
-
-msgid "Top apps"
-msgstr "应用排行"
 
 msgid "Top devices"
 msgstr "设备排行"
@@ -1341,104 +1254,20 @@ msgstr "暂无设备"
 msgid "Only used"
 msgstr "仅看有使用"
 
-msgid "Only blocked"
-msgstr "仅看已封禁"
-
-msgid "All categories"
-msgstr "全部分类"
-
-msgid "Search device / app"
-msgstr "搜索设备 / 应用"
-
-msgid "Export CSV"
-msgstr "导出 CSV"
-
-msgid "Auto refresh every 10s"
-msgstr "每 10 秒自动刷新"
-
-msgid "Enhanced mode"
-msgstr "精准模式"
-
-msgid "Strict mode"
-msgstr "严格模式"
-
-msgid "Collect app usage and enforce per-device rules"
-msgstr "采集应用使用并按设备执行管控规则"
-
-msgid "Stricter activity detection, shorter DNS set timeout"
-msgstr "更严格的活跃判定，缩短 DNS 集合超时"
-
-msgid "For devices with blocked apps, drop QUIC and external DNS to prevent bypass"
-msgstr "对存在被禁应用的设备丢弃 QUIC 和外部 DNS，防止绕过"
-
-msgid "Changes apply immediately; DNS may restart briefly."
-msgstr "修改立即生效，DNS 可能短暂重启。"
-
-msgid "Configure app usage and access control on the main AP."
-msgstr "请在主路由上配置应用使用与访问控制。"
-
-msgid "App statistics are unavailable."
-msgstr "应用统计不可用。"
-
 msgid "Block all used"
 msgstr "封禁所有已用应用"
-
-msgid "Allow all blocked"
-msgstr "允许所有已封禁应用"
-
-msgid "Block all currently used apps for this device?"
-msgstr "封禁该设备当前使用的所有应用？"
 
 msgid "Nothing to change"
 msgstr "没有需要修改的项"
 
-msgid "No app usage in this period"
-msgstr "本周期内暂无应用使用"
-
-msgid "Usage is counted only while app control is enabled."
-msgstr "仅在应用管控开启时统计使用情况。"
-
 msgid "Unknown"
 msgstr "未知"
-
-msgid "%d blocked"
-msgstr "已封禁 %d 项"
-
-msgid "Precise mode"
-msgstr "精准模式"
 
 msgid "Configure in Advanced Settings"
 msgstr "在高级设置中配置"
 
-msgid "App database (feature.cfg)"
-msgstr "应用识别库（feature.cfg）"
-
-msgid "Import cfg"
-msgstr "导入 cfg"
-
 msgid "Importing..."
 msgstr "正在导入…"
-
-msgid "Select a cfg file first"
-msgstr "请先选择 cfg 文件"
-
-msgid "cfg file is too large"
-msgstr "cfg 文件过大"
-
-msgid "App database imported"
-msgstr "应用识别库已导入"
-
-msgid "App tracking limit"
-msgstr "统计应用上限"
-
-msgid "Common apps are tracked first; 16-512."
-msgstr "常用应用优先跟踪；范围 16-512。"
-
-msgid "cfg: %d apps, %d tracked"
-msgstr "cfg：%d 个应用，跟踪 %d 个"
-
-msgid "Tracking %d of %d apps"
-msgstr "逐应用统计跟踪 %d / %d 个应用"
 
 msgid "Chat"
 msgstr "聊天"
@@ -1464,50 +1293,14 @@ msgstr "常用网站"
 msgid "All devices"
 msgstr "全部设备"
 
-msgid "In use now"
-msgstr "正在使用"
-
 msgid "Active in the last 90 seconds"
 msgstr "最近 90 秒有活动"
-
-msgid "No app activity in the last 90 seconds"
-msgstr "最近 90 秒没有应用活动"
-
-msgid "Active apps"
-msgstr "活跃应用"
-
-msgid "Recognized in this period"
-msgstr "本时段已识别"
 
 msgid "%d devices"
 msgstr "%d 台设备"
 
-msgid "No recognized devices yet. Turn on \"All devices\" to show every client."
-msgstr "暂未识别到设备。打开“全部设备”可显示所有终端。"
-
-msgid "Turn on Precise mode for reliable app recognition"
-msgstr "建议开启精准模式，否则应用识别会不完整"
-
-msgid "Redirect client DNS and suspend hardware offload for accurate recognition"
-msgstr "重定向终端 DNS 并暂停硬件加速，以保证识别准确"
-
-msgid "Also block DoT/DoH and QUIC for devices with blocked apps"
-msgstr "对存在封禁应用的终端额外拦截 DoT/DoH 与 QUIC"
-
 msgid "Enable now"
 msgstr "立即开启"
-
-msgid "Waiting for app data"
-msgstr "正在等待应用数据"
-
-msgid "App recognition is off"
-msgstr "应用识别未开启"
-
-msgid "App control is enabled. Precise mode and DNS redirection improve recognition; data usually appears within 1-2 minutes."
-msgstr "应用管控已开启。精准模式和 DNS 重定向可提高识别率，通常 1–2 分钟内出现数据。"
-
-msgid "Turn on app control to collect app usage. Precise mode is recommended."
-msgstr "开启应用管控后才会采集应用使用数据，建议同时开启精准模式。"
 
 msgid "Overview"
 msgstr "概览"
@@ -1518,35 +1311,8 @@ msgstr "设备"
 msgid "%d recognized"
 msgstr "已识别 %d 台"
 
-msgid "Search app"
-msgstr "搜索应用"
-
-msgid "All apps"
-msgstr "全部应用"
-
-msgid "Blocked apps"
-msgstr "已封禁应用"
-
 msgid "Go to Advanced Settings"
 msgstr "前往高级设置"
-
-msgid "Precise and Strict mode are configured in Advanced Settings."
-msgstr "精准模式与严格模式请在高级设置中配置。"
-
-msgid "Enable app control to start collecting usage."
-msgstr "开启应用管控后开始采集使用数据。"
-
-msgid "No app activity"
-msgstr "暂无应用活动"
-
-msgid "App control is enabled. Turn on Precise mode in Advanced Settings for better recognition; data usually appears within 1-2 minutes."
-msgstr "应用管控已开启。建议在高级设置中开启精准模式以提高识别率，通常 1–2 分钟内出现数据。"
-
-msgid "Turn on app control to collect app usage. Precise mode can be enabled in Advanced Settings."
-msgstr "开启应用管控后才会采集应用使用数据，精准模式可在高级设置中开启。"
-
-msgid "Identified by DNS, TLS/QUIC SNI and byte signatures; private encrypted protocols may still be missed."
-msgstr "通过 DNS、TLS/QUIC SNI 与字节特征识别；私有加密协议仍可能无法识别。"
 
 msgid "Roam latency"
 msgstr "漫游延迟"
@@ -1641,15 +1407,6 @@ msgstr "暂无最近动作"
 msgid "Click to change icon"
 msgstr "点击图标更换"
 
-msgid "Usage time"
-msgstr "使用时长"
-
-msgid "App categories"
-msgstr "应用分类"
-
-msgid "7-day trend"
-msgstr "近 7 天趋势"
-
 msgid "Other"
 msgstr "其他"
 
@@ -1714,13 +1471,6 @@ msgstr "已选 %d 台"
 msgid "%d schedules"
 msgstr "%d 条计划"
 
-msgid "Applies to every connected device."
-msgstr "对全部已连接设备生效。"
-
-
-msgid "Global schedules apply to all connected devices; selected-device schedules apply only to the chosen devices."
-msgstr "全局计划对所有已连接设备生效；设备计划仅对所选设备生效。"
-
 msgid "Search device"
 msgstr "搜索设备"
 
@@ -1729,6 +1479,3 @@ msgstr "所选设备将统一使用该时段。"
 
 msgid "Refreshed"
 msgstr "已刷新"
-
-msgid "NSS hardware acceleration is still running; app statistics may stay empty. Restart the plugin service to apply the pause."
-msgstr "检测到 NSS 硬件加速仍在运行，应用统计可能为空，请重启插件服务以应用暂停设置。"

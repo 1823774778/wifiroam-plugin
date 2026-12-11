@@ -71,7 +71,7 @@ const GUEST_DEFAULT_SSID = "Guest";
 const GUEST_SEC_PREFIX = "wifiroam_guest_";
 const GUEST_NFT_TABLE = "wifiroam_guest";
 // 协议/行为版本：LuCI 侧要求一致，不一致时「重启」会自动 stop+start 修复
-const DAEMON_VERSION = 8;
+const DAEMON_VERSION = 9;
 
 const ROAM_KEYS = [
 	"ieee80211r", "mobility_domain", "ft_over_ds", "ft_psk_generate_local",
@@ -80,356 +80,6 @@ const ROAM_KEYS = [
 	"ieee80211v", "bss_transition",
 ];
 
-// ------------------------------------------------------ app access control
-// 内置应用清单。只收录应用独占域名，主动排除两类域名以降低误计：
-// 1) alicdn.com / byteimg.com 这类跨厂商共用 CDN；
-// 2) bdstatic / zhimg / pddpic 这类「厂商独占但被第三方页面大量嵌入」的
-//    静态资源域——没装 App、只是浏览网页或微信文章也会命中。
-// 取舍上宁少计勿错计（如 QQ 只留 qq.com/qpic.cn，腾讯系共用的 gtimg.cn 剔除）。
-// dnsmasq 解析这些域名后把 IP 写入对应 nft set，nft 规则再按
-// (终端 MAC, 目标 IP 集合) 匹配，实现免 DPI 的应用级管控。
-// cat 用于前端分类展示（对齐 TP-Link 的应用分类）
-// 应用识别库：从 feature.cfg（openappfilter 格式）读取，不在源码里硬编码。
-// cfg 由高级设置导入，写入 /etc/wifiroam/feature.cfg。
-let APP_DEFS = [];
-let APP_CATS = [];
-let APP_TRACKED = [];
-const APP_CFG_PATH = ALIAS_DIR + "/feature.cfg";
-const APP_CFG_FALLBACK = "/usr/share/wifiroam/feature.cfg";
-const APP_TRACK_LIMIT_DEFAULT = 128;
-const APP_TRACK_LIMIT_MIN = 16;
-const APP_TRACK_LIMIT_MAX = 512;
-// 常用应用优先进入逐应用统计，其余应用仍可在页面上查看/封禁。
-const APP_PRIORITY_NAMES = [
-	"微信", "QQ", "抖音", "TikTok", "快手", "Kwai", "哔哩哔哩", "小红书",
-	"微博", "淘宝", "天猫", "爱奇艺", "网易云音乐", "优酷", "芒果", "知乎",
-	"今日头条", "西瓜视频", "京东", "拼多多", "美团", "饿了么", "钉钉",
-	"飞书", "WPS", "百度", "喜马拉雅", "虎牙", "斗鱼", "原神", "米哈游",
-	"酷狗", "携程", "12306", "作业帮", "Steam", "Netflix", "Spotify",
-	"BOSS直聘", "米家", "Aqara", "Arlo", "Philips Hue", "eufy", "D-Link",
-	"小蚁", "Netatmo", "Withings", "Roku",
-];
-const APP_CAT_PRIORITY = [
-	"video", "chat", "game", "shopping", "music", "life", "finance",
-	"tools", "employee", "download", "website",
-];
-// 旧版本硬编码 id -> 应用名，用于把历史封禁规则迁移到 cfg 的数字 id。
-const APP_OLD_NAMES = {
-	wechat: "微信", qq: "QQ", douyin: "抖音", tiktok: "TikTok",
-	kuaishou: "快手", kwai: "Kwai", bilibili: "哔哩哔哩",
-	xiaohongshu: "小红书", weibo: "微博", taobao: "淘宝", iqiyi: "爱奇艺",
-	netease_music: "网易云音乐", youku: "优酷", mgtv: "芒果",
-	zhihu: "知乎", toutiao: "今日头条", xigua: "西瓜视频", jd: "京东",
-	pinduoduo: "拼多多", meituan: "美团", eleme: "饿了么",
-	dingtalk: "钉钉", feishu: "飞书", wps: "WPS", baidu: "百度",
-	ximalaya: "喜马拉雅", huya: "虎牙", douyu: "斗鱼", mihoyo: "原神",
-	kugou: "酷狗", ctrip: "携程", rail12306: "12306",
-	zuoyebang: "作业帮", steam: "Steam", netflix: "Netflix",
-	spotify: "Spotify", bosszhipin: "BOSS直聘", mijia: "米家",
-	aqara: "Aqara", arlo: "Arlo", philips_hue: "Philips Hue",
-	eufy: "eufy", dlink: "D-Link", xiaoyi: "小蚁", netatmo: "Netatmo",
-	withings: "Withings", roku: "Roku",
-};
-let APP_CFG_META = {
-	source: "", version: "", apps: 0, domains: 0, cats: 0, ts: 0, error: "",
-};
-// cfg 里有些 host 是简写（weixin.qq / douyin / mgtv），补全 .com 后
-// 才能被 dnsmasq 的 domain= 匹配到。
-const APP_KNOWN_TLDS = {
-	com: true, cn: true, net: true, org: true, io: true, tv: true, cc: true,
-	me: true, co: true, info: true, biz: true, xyz: true, top: true,
-	vip: true, club: true, site: true, online: true, app: true, dev: true,
-	cloud: true, shop: true, store: true, fun: true, live: true, pro: true,
-	link: true, tech: true, work: true, world: true, asia: true, mobi: true,
-	name: true, wang: true, xin: true, ltd: true, group: true, email: true,
-	mom: true, ink: true, art: true, design: true, games: true,
-	network: true, zone: true, space: true, website: true, host: true,
-	press: true, chat: true, video: true, music: true, news: true,
-	edu: true, gov: true, mil: true, int: true, arpa: true,
-};
-
-function app_cfg_add_domain(out, raw) {
-	let h = lc(trim(raw ?? ""));
-	if (h == "") return;
-	let p = index(h, "://");
-	if (p >= 0) h = substr(h, p + 3);
-	p = index(h, "/");
-	if (p >= 0) h = substr(h, 0, p);
-	p = index(h, "?");
-	if (p >= 0) h = substr(h, 0, p);
-	if (index(h, "^") >= 0 || index(h, " ") >= 0) return;
-	let pm = match(h, /^([a-z0-9.*_-]+):[0-9]+$/);
-	if (pm) h = pm[1];
-	h = trim(h);
-	if (h == "" || match(h, /^[0-9.]+$/) != null) return;
-	if (substr(h, 0, 1) == ".") h = substr(h, 1);
-	if (substr(h, 0, 2) == "*.") h = substr(h, 2);
-	else if (index(h, "*") >= 0) {
-		let parts = split(h, "*.");
-		h = parts[length(parts) - 1];
-	}
-	h = trim(h);
-	if (h == "" || match(h, /^[a-z0-9][a-z0-9.-]*$/) == null) return;
-	if (index(out, h) < 0) push(out, h);
-	// 简写 host 补 .com（weixin.qq -> weixin.qq.com，douyin -> douyin.com）
-	let hparts = split(h, ".");
-	let tld = length(hparts) > 1 ? hparts[length(hparts) - 1] : "";
-	let tld_ok = APP_KNOWN_TLDS[tld] == true ||
-	             (match(tld, /^[a-z]{2}$/) != null && tld != "qq");
-	if (!tld_ok) {
-		let c = h + ".com";
-		if (index(out, c) < 0) push(out, c);
-	}
-}
-
-// cfg 里的 DPI 特征（dict）格式：<偏移>:<十六进制字节>，多组用 | 分隔，
-// 例如 01:f1|02:03。偏移为负表示从 payload 尾部倒推。
-function app_cfg_is_dict(s) {
-	return match(s ?? "", /^-?[0-9]+:[0-9a-fA-F]{1,2}(\|-?[0-9]+:[0-9a-fA-F]{1,2})*$/) != null;
-}
-
-// host 字段里可用的文本（SNI/Host 子串），包括 douyin、amemv.com、-dy- 等。
-function app_cfg_add_url(out, raw) {
-	let h = lc(trim(raw ?? ""));
-	if (h == "" || app_cfg_is_dict(h)) return;
-	let p = index(h, "://");
-	if (p >= 0) h = substr(h, p + 3);
-	p = index(h, "/");
-	if (p >= 0) h = substr(h, 0, p);
-	p = index(h, "?");
-	if (p >= 0) h = substr(h, 0, p);
-	if (match(h, /^[0-9a-f:]+$/) != null) return;
-	if (index(h, "^") >= 0 && index(h, "$") >= 0) return;
-	if (substr(h, 0, 2) == "*.") h = substr(h, 2);
-	else if (index(h, "*") >= 0) return;
-	let pm = match(h, /^([a-z0-9._-]+):[0-9]+$/);
-	if (pm) h = pm[1];
-	h = trim(h);
-	if (length(h) < 3) return;
-	if (index(out, h) < 0) push(out, h);
-}
-
-// request 字段里的字面路径片段（如 /mmtls、/man/api），用于 HTTP 明文识别。
-function app_cfg_add_req(out, raw) {
-	let s = lc(raw ?? "");
-	if (s == "") return;
-	let found = match(s, /\/[a-z0-9._~\/-]{3,}/g);
-	if (found == null) return;
-	for (let mm in found) {
-		let f = mm?.[0] ?? "";
-		if (length(f) >= 4 && index(out, f) < 0) push(out, f);
-	}
-}
-
-function app_cfg_parse(text) {
-	let apps = [], cats = [], seen = {}, catseen = {};
-	let cat = "", version = "";
-	for (let line in split(text ?? "", "\n")) {
-		let t = trim(line ?? "");
-		if (t == "") continue;
-		if (substr(t, 0, 1) == "#") {
-			let cm = match(t, /^#class\s+(\S+)\s+[0-9]+\s+(.+)$/);
-			if (cm) {
-				cat = lc(cm[1]);
-				if (!catseen[cat]) {
-					catseen[cat] = true;
-					push(cats, { key: cat, name: trim(cm[2]) });
-				}
-			} else {
-				let vm = match(t, /^#version\s+(\S+)/);
-				if (vm) version = vm[1];
-			}
-			continue;
-		}
-		let m = match(t, /^([0-9]+)\s+(.+?):\[(.*)\]\s*$/);
-		if (m == null) continue;
-		let id = m[1];
-		if (seen[id]) continue;
-		seen[id] = true;
-		let domains = [], urls = [], reqs = [], dicts = [], dictseen = {};
-		for (let rule in split(m[3], ",")) {
-			let f = split(rule, ";");
-			if (length(f) < 4) continue;
-			let proto = lc(trim(f[0] ?? ""));
-			let sport = trim(f[1] ?? "");
-			let dport = trim(f[2] ?? "");
-			let host = f[3] ?? "";
-			let request = f[4] ?? "";
-			let dict = trim(f[5] ?? "");
-			let search = trim(f[6] ?? "");
-			let ignore = int(f[7] ?? 0);
-			for (let h in split(lc(host), " "))
-				app_cfg_add_url(urls, h);
-			app_cfg_add_req(reqs, request);
-			if (app_cfg_is_dict(dict) && !ignore) {
-				let key = proto + "|" + sport + "|" + dport + "|" + dict + "|" + search;
-				if (!dictseen[key]) {
-					dictseen[key] = true;
-					push(dicts, { proto, sport, dport, dict, search });
-				}
-			}
-			// 字段 3-6 里的域名既用于 DNS 集合，也用于 DPI 的 SNI/Host 文本识别
-			for (let i = 3; i < length(f) && i <= 6; i++) {
-				let raw = lc(f[i] ?? "");
-				if (raw == "") continue;
-				for (let h in split(raw, " "))
-					app_cfg_add_domain(domains, h);
-				// ucode 的全局 match 返回「匹配数组的数组」，每项第 0 组才是命中文本
-				let found = match(raw, /[a-z0-9][a-z0-9.-]*\.[a-z]{2,}/g);
-				if (found != null)
-					for (let mm in found) {
-						let d = mm?.[0] ?? "";
-						app_cfg_add_domain(domains, d);
-						app_cfg_add_url(urls, d);
-					}
-			}
-		}
-		push(apps, { id, name: trim(m[2]), cat, domains, urls, reqs, dicts });
-	}
-	return { apps, cats, version };
-}
-
-function app_cfg_track_limit() {
-	let cur = uci.cursor();
-	cur.load("wifiroam");
-	let v = int(cur.get("wifiroam", "appctl", "track_limit") ??
-	            APP_TRACK_LIMIT_DEFAULT);
-	if (v < APP_TRACK_LIMIT_MIN) v = APP_TRACK_LIMIT_MIN;
-	if (v > APP_TRACK_LIMIT_MAX) v = APP_TRACK_LIMIT_MAX;
-	return v;
-}
-
-function app_track_rebuild(limit) {
-	limit = int(limit ?? APP_TRACK_LIMIT_DEFAULT);
-	if (limit < APP_TRACK_LIMIT_MIN) limit = APP_TRACK_LIMIT_MIN;
-	if (limit > APP_TRACK_LIMIT_MAX) limit = APP_TRACK_LIMIT_MAX;
-	let catrank = {};
-	for (let i = 0; i < length(APP_CAT_PRIORITY); i++)
-		catrank[APP_CAT_PRIORITY[i]] = i + 1;
-	let cand = [];
-	for (let a in APP_DEFS) {
-		if (!length(a.domains)) continue;
-		let p = 1000;
-		for (let i = 0; i < length(APP_PRIORITY_NAMES); i++) {
-			let n = APP_PRIORITY_NAMES[i];
-			if (a.name == n) {
-				p = i;
-				break;
-			}
-			// 子应用（微信视频号/QQ音乐等）排在精确匹配之后
-			if (index(a.name, n) >= 0 && p > 100 + i)
-				p = 100 + i;
-		}
-		push(cand, { a, p, c: catrank[a.cat] ?? 99, i: length(cand) });
-	}
-	for (let i = 1; i < length(cand); i++) {
-		let x = cand[i], j = i - 1;
-		while (j >= 0 &&
-		       (cand[j].p > x.p ||
-		        (cand[j].p == x.p && cand[j].c > x.c) ||
-		        (cand[j].p == x.p && cand[j].c == x.c && cand[j].i > x.i))) {
-			cand[j + 1] = cand[j];
-			j--;
-		}
-		cand[j + 1] = x;
-	}
-	APP_TRACKED = [];
-	for (let i = 0; i < length(cand) && i < limit; i++)
-		push(APP_TRACKED, cand[i].a);
-}
-
-function app_cfg_apply(parsed, limit) {
-	APP_DEFS = parsed.apps;
-	APP_CATS = parsed.cats;
-	app_track_rebuild(limit);
-	let domains = 0;
-	for (let a in APP_DEFS) domains += length(a.domains);
-	APP_CFG_META = {
-		source: APP_CFG_PATH, version: parsed.version ?? "",
-		apps: length(APP_DEFS), domains, cats: length(APP_CATS),
-		ts: time(), error: "",
-	};
-}
-
-function app_cfg_load() {
-	let path = APP_CFG_PATH;
-	if (!fs.access(path) && fs.access(APP_CFG_FALLBACK)) path = APP_CFG_FALLBACK;
-	let text = "";
-	try { text = fs.readfile(path) ?? ""; } catch (e) {}
-	let parsed = text != "" ? app_cfg_parse(text) : null;
-	if (parsed == null || !length(parsed.apps)) {
-		APP_DEFS = []; APP_CATS = []; APP_TRACKED = [];
-		APP_CFG_META = {
-			source: path, version: "", apps: 0, domains: 0, cats: 0,
-			ts: time(), error: "missing_or_invalid",
-		};
-		printf("wifiroam: app cfg load failed: %s\n", path);
-		return false;
-	}
-	app_cfg_apply(parsed, app_cfg_track_limit());
-	APP_CFG_META.source = path;
-	printf("wifiroam: app cfg loaded: %d apps, %d cats, %d tracked (%s)\n",
-		length(APP_DEFS), length(APP_CATS), length(APP_TRACKED), path);
-	return true;
-}
-
-function appctl_migrate_id(id) {
-	for (let a in APP_DEFS)
-		if (a.id == id) return id;
-	let name = APP_OLD_NAMES[id];
-	if (name == null) return id;
-	for (let a in APP_DEFS)
-		if (index(a.name, name) >= 0 || index(name, a.name) >= 0)
-			return a.id;
-	return id;
-}
-
-
-// 活跃判定阈值：一个采样窗口内只有零星心跳包（推送、SDK 保活）不算「在使用」。
-// 之前只要包数有增长就累计整个窗口，导致「装了没开」的 App 也显示大量时长。
-const APP_ACT_MIN_PK = 3;        // 窗口内包数下限
-const APP_ACT_MIN_BYTES = 2048;  // 窗口内字节下限
-const APP_SET_TIMEOUT = "12h";   // DNS 集合元素有效期，防止旧 IP 被复用时误计
-
-/* 精准识别模式（高级设置里的开关，关闭时保持上面这套宽松口径）：
-   - 活跃判定更严：包数与字节必须同时达标（且关系），锁屏心跳不再计时长；
-   - 集合超时缩短到 30m：CDN 回收/复用 IP 后更快退出归属。命中刷新不受
-     内核支持（实测 Not supported），靠 dnsmasq 重复解析自然续期；
-   - DNS 出口锁定：53 重定向到本机 dnsmasq、拦 DoT(853) 与知名公共 DoH，
-     防止 App 用内置 HTTPDNS/私有 DNS 绕过识别。
-   DoH 清单只收纯 DNS 服务商地址（Cloudflare 1.1.1.1 同时承载网页服务，
-   为避免误伤不收录）。 */
-const APP_ACT_ENH_PK = 5;
-const APP_ACT_ENH_BYTES = 4096;
-const APP_SET_TIMEOUT_ENH = "30m";
-const APP_DOH_V4 = [ "8.8.8.8", "8.8.4.4", "9.9.9.9", "149.112.112.112",
-	"223.5.5.5", "223.6.6.6", "119.29.29.29", "180.76.76.76",
-	"114.114.114.114", "114.114.115.115" ];
-const APP_DOH_V6 = [ "2001:4860:4860::8888", "2001:4860:4860::8844",
-	"2620:fe::fe", "2620:fe::9", "2400:3200::1", "2400:3200:baba::1",
-	"2402:4e00::" ];
-
-const APPCTL_TABLE = "wifiroam";
-const APPCTL_NFT_FILE = "/tmp/wifiroam-appctl.nft";
-const APPSTATS_PATH = ALIAS_DIR + "/appstats.json";
-const ECM_INIT = "/etc/init.d/qca-nss-ecm";
-const ECM_MODULE = "/sys/module/ecm";
-// v1 只统计上行流量；v2 起改为上下行双向，旧流量数据不可比，加载时清空
-const APPSTATS_VER = 2;
-const APPCTL_SCHEMA_PATH = ALIAS_DIR + "/nft_schema";
-const APPSTATS_FLUSH = 15;   // s：统计落盘的最小间隔（重启最多丢这一轮）
-
-// DPI（深度包检测）：把每个新建连接的首包送到 wifiroam-dpi 守护进程，
-// 解析 TLS SNI / QUIC SNI，命中被禁应用域名即 drop。兜底 DNS/IP 集合方案
-// 无法覆盖的 HTTPDNS 直连与 P2P 流量。blocklist 由本进程写，dpi 读。
-const DPI_QUEUE = 0;
-const DPI_BLOCKLIST = "/tmp/wifiroam/dpi_blocklist";
-const DPI_BLOCK_APPS = "/tmp/wifiroam/dpi_block_apps";
-const DPI_SIGNATURES = "/tmp/wifiroam/dpi_signatures";
-const DPI_RECOGNIZED = "/tmp/wifiroam/dpi_recognized";
-const DPI_DAEMON = "/usr/sbin/wifiroam-dpi";
-const DPI_PIDFILE = "/tmp/wifiroam-dpi.pid";
-
 // ------------------------------------------------------------------ globals
 let daemon_started = time();  // 进程启动时刻，用于识别「重启后仍是旧进程」
 let ubusc;              // ubus connection
@@ -437,12 +87,9 @@ let udp_sock;           // discovery socket
 let tcp_srv;            // sync listen socket
 
 // 前向声明：ucode 单遍编译不提升函数声明，使用点必须晚于绑定点
-let sap_report, push_aliases_to, push_roam_to, push_backhaul_to, push_offload_to, push_wifi_to, push_guest_to, apply_result_update, apply_backhaul_result_update, apply_wifi_result_update, apply_offload_result_update, apply_guest_result_update, ensure_token, reconfigure, conn_close, leave_all_peers, apply_role_change, sap_leave_network, relay_mode_apply, relay_mode_restore, sap_relay_ensure, appctl_dpi_daemon, roam_default_init, backhaul_selfcheck;
+let sap_report, push_aliases_to, push_roam_to, push_backhaul_to, push_offload_to, push_wifi_to, push_guest_to, apply_result_update, apply_backhaul_result_update, apply_wifi_result_update, apply_offload_result_update, apply_guest_result_update, ensure_token, reconfigure, conn_close, leave_all_peers, apply_role_change, sap_leave_network, relay_mode_apply, relay_mode_restore, sap_relay_ensure, roam_default_init, backhaul_selfcheck;
 // 访客网络：前向声明后置赋值函数（ucode 不提升函数声明）
 let guest_port_sync, guest_after_reload, apply_guest_local, guest_save_local, guest_tick;
-// 需要 local_clients()，只能在它之后绑定
-let appctl_track_macs, online_sample;
-
 let state = {
 	cfg: {},            // uci wifiroam
 	self: {},           // self system info
@@ -489,16 +136,7 @@ let state = {
 	roster: null,       // SAP: CAP 下发的全网络 AP/SSID 概览（用于开启前检查一致展示）
 	cap_last_apply: null,    // SAP: CAP 下发的漫游应用结果（与主 AP 展示一致）
 	cap_last_backhaul: null, // SAP: CAP 下发的回程应用结果
-	appctl: { enabled: false, enhanced: false, strict: false, devices: {}, stats: {}, day: "", online: {}, ndata: {} },
 	ban: { enabled: false, list: [], sig: "", active: {} },
-	_nft_snap: null,    // CAP: 上次 nft 计数快照 { "<mac>|<app>": { pk, by } }
-	_dnslock_on: null,  // CAP: DNS 重定向/DoT 锁定链签名（null = 未同步，首轮强制对齐）
-	_appstat_ts: 0,     // CAP: 上次采样时刻
-	_appstat_dirty: false,
-	_appstat_saved: 0,
-	_track_key: "",     // CAP: 上次建规则时的终端集合签名
-	_warm_list: null,   // CAP: 预热用的域名/主机名清单（扁平化）
-	_warm_i: 0,         // CAP: 下次预热哪个
 };
 
 // ------------------------------------------------------------------ helpers
@@ -540,11 +178,6 @@ function cmd_output(cmd) {
 	return out ?? "";
 }
 
-// 后台重启 dnsmasq：配置写入 UCI 后不必让 ubus 调用等 1-3 秒。
-// 子 shell 的 stdout/stderr 必须重定向，否则会占住 cmd_output 的管道。
-function dnsmasq_restart_async() {
-	cmd_output("( sleep 1; /etc/init.d/dnsmasq restart >/dev/null 2>&1 ) &");
-}
 
 function push_event(type, mac, info, name) {
 	push(state.events, { ts: time(), type, mac: mac ?? "", name: name ?? "", info: info ?? "" });
@@ -857,438 +490,6 @@ function alias_broadcast() {
 	}
 }
 
-// ------------------------------------------------------ app access control
-function appctl_app(id) {
-	for (let a in APP_DEFS)
-		if (a.id == id) return a;
-	return null;
-}
-
-// cfg 的应用 id 是数字，nft 集合名不能以数字开头，统一加 app_ 前缀。
-function appctl_setname(id, fam) {
-	return "app_" + id + "_" + fam;
-}
-
-// 逐应用统计只跟踪常用应用；被用户封禁的应用即使不在跟踪列表里，
-// 也要临时加入集合/规则，保证封禁仍然生效。
-function appctl_active_apps() {
-	let active = {};
-	for (let a in APP_TRACKED) active[a.id] = a;
-	for (let mn, d in state.appctl.devices) {
-		for (let bid in (d.block ?? [])) {
-			if (active[bid] != null) continue;
-			let a = appctl_app(bid);
-			if (a != null) active[bid] = a;
-		}
-	}
-	let out = [];
-	for (let id in keys(active)) push(out, active[id]);
-	return out;
-}
-
-function appctl_read_devices() {
-	let cur = uci.cursor();
-	cur.load("wifiroam");
-	let devs = {};
-	cur.foreach("wifiroam", "appdev", function(s) {
-		let mn = devnorm(s.mac ?? "");
-		if (length(mn) != 12 && !match(mn, /^g[0-9a-f]{12}$/)) return;
-		let b = s.block, blocks = [];
-		if (type(b) == "array") blocks = b;
-		else if (type(b) == "string" && b != "") blocks = [ b ];
-		// 旧版的字符串 id（wechat 等）迁移到 cfg 的数字 id
-		let mapped = [];
-		for (let bid in blocks) {
-			let nid = appctl_migrate_id(bid);
-			if (index(mapped, nid) < 0) push(mapped, nid);
-		}
-		devs[mn] = { name: s.name ?? "", block: mapped };
-	});
-	state.appctl.devices = devs;
-	return devs;
-}
-
-// 写回某终端的禁止应用列表；列表空时删除 section（等价于不再关注该设备）
-function appctl_write_device(mn, blocks, name) {
-	let cur = uci.cursor();
-	cur.load("wifiroam");
-	let sid = null;
-	cur.foreach("wifiroam", "appdev", function(s) {
-		if (device_key(s.mac ?? "") == mn) sid = s[".name"];
-	});
-	if (!length(blocks)) {
-		if (sid) {
-			cur.delete("wifiroam", sid);
-			cur.commit("wifiroam");
-		}
-		return;
-	}
-	if (!sid) sid = cur.add("wifiroam", "appdev");
-	cur.set("wifiroam", sid, "mac", mn);
-	if (name != null && name != "") cur.set("wifiroam", sid, "name", name);
-	cur.set("wifiroam", sid, "block", blocks);
-	cur.commit("wifiroam");
-}
-
-// 把应用域名同步到 dhcp 配置，让 dnsmasq 把解析结果写入 nft 集合。
-// 本固件 dnsmasq 的 init 脚本只认独立的 `config ipset` section
-// （dnsmasq_ipset_add 读 table/table_family/family/name/domain），
-// 不识别 dhcp.@dnsmasq[0].nftset；因此每个应用建一个 section。
-// 返回 true 表示配置有变化、需要重启 dnsmasq 才生效。
-function appctl_dnsmasq_sync(on) {
-	let cur = uci.cursor();
-	cur.load("dhcp");
-	let changed = false;
-
-	let as_list = function(v) {
-		if (type(v) == "array") return v;
-		if (type(v) == "string" && v != "") return [ v ];
-		return [];
-	};
-
-	// 只保留当前跟踪/被封禁应用的 dnsmasq ipset 段，避免 cfg 全量应用
-	// 在每个设备上都生成段和规则。
-	let active = appctl_active_apps();
-	let active_sid = {};
-	for (let a in active) active_sid["wifiroam_" + a.id] = true;
-	for (let sid, sec in cur.get_all("dhcp") ?? {}) {
-		if (sec[".type"] != "ipset" || substr(sid, 0, 9) != "wifiroam_")
-			continue;
-		if (active_sid[sid] == null) {
-			cur.delete("dhcp", sid);
-			changed = true;
-		}
-	}
-
-	// 清掉早期版本写入 @dnsmasq[0].nftset 的残留（该选项在此固件无效）
-	let legacy = as_list(cur.get("dhcp", "@dnsmasq[0]", "nftset"));
-	let keep = [];
-	for (let v in legacy)
-		if (index(v, "#" + APPCTL_TABLE + "#") < 0)
-			push(keep, v);
-	if (length(keep) != length(legacy)) {
-		if (length(keep)) cur.set("dhcp", "@dnsmasq[0]", "nftset", keep);
-		else cur.delete("dhcp", "@dnsmasq[0]", "nftset");
-		changed = true;
-	}
-
-	for (let a in active) {
-		let sid = "wifiroam_" + a.id;
-
-		// 过渡清理：曾把 v6 单独建段，但 dnsmasq 的 domain_find_sets() 对同一域名
-		// 只返回一条匹配项（等长时后者覆盖前者），拆成两段会导致只有一个 family
-		// 生效。正确做法是同一段里放两个集合名。
-		if (cur.get("dhcp", sid + "_v6") != null) {
-			cur.delete("dhcp", sid + "_v6");
-			changed = true;
-		}
-
-		if (!on) {
-			if (cur.get("dhcp", sid) != null) {
-				cur.delete("dhcp", sid);
-				changed = true;
-			}
-			continue;
-		}
-
-		// family 必须留空：init 脚本的 add_nftset 会按集合名后缀 _v4/_v6 逐个
-		// 推断地址族；若写死 family=4，会把 v6 集合也标成 4#。
-		if (cur.get("dhcp", sid, "family") != null) {
-			cur.delete("dhcp", sid, "family");
-			changed = true;
-		}
-
-		let want = {
-			table: APPCTL_TABLE,
-			table_family: "inet",
-			name: [ appctl_setname(a.id, "v4"), appctl_setname(a.id, "v6") ],
-			domain: a.domains,
-		};
-
-		// 已有配置完全一致时跳过，避免每次开关都无谓重启 dnsmasq
-		let same = true;
-		for (let k, v in want) {
-			let have = as_list(cur.get("dhcp", sid, k));
-			let need = as_list(v);
-			if (length(have) != length(need)) { same = false; break; }
-			for (let i = 0; i < length(need); i++)
-				if (have[i] != need[i]) { same = false; break; }
-			if (!same) break;
-		}
-		if (same) continue;
-
-		// uci 不会为不存在的 section 隐式建段，先按类型创建
-		if (cur.get("dhcp", sid) == null)
-			cur.set("dhcp", sid, "ipset");
-		for (let k, v in want)
-			cur.set("dhcp", sid, k, v);
-		changed = true;
-	}
-
-	if (!changed) return false;
-	cur.commit("dhcp");
-	return true;
-}
-
-// 精准模式（高级设置开关）：活跃判定更严、集合超时更短、锁定 DNS 出口。
-// 关闭时保持宽松口径，行为与旧版一致。
-function appctl_enhanced() {
-	return state.appctl.enhanced == true;
-}
-
-function appctl_timeout() {
-	return appctl_enhanced() ? APP_SET_TIMEOUT_ENH : APP_SET_TIMEOUT;
-}
-
-// 升级旧集合：早期版本没有默认超时，DNS 写入的 IP 会永久驻留，CDN 回收
-// 地址后会被误算到原应用。用标记文件记录当前生效的默认超时（精准 30m /
-// 宽松 12h），不一致时执行一次：nft 表跨进程重启保留，旧规则仍引用集合
-// 会导致 delete 失败，所以先清空规则链再删集合，由 appctl_nft_base 按新
-// 结构重建，元素随预热解析重新填回。
-// 读取现有 nft 表结构（集合/链名）。逐个 add/delete set 会为每个应用
-// fork 两个 nft 进程，128 个应用就是 256 次进程启动，启用时要转圈十几秒；
-// 先查一次结构，再把缺失/多余的集合合并成一个 nft -f 脚本执行。
-function nft_table_state() {
-	let st = { exists: false, sets: {}, chains: {} };
-	let out = cmd_output(sprintf("nft -j list table inet %s 2>/dev/null", APPCTL_TABLE));
-	if (out == "") return st;
-	let data;
-	try { data = json(out); } catch (e) { return st; }
-	if (type(data) != "object" || type(data.nftables) != "array") return st;
-	st.exists = true;
-	for (let item in data.nftables) {
-		if (item.set?.name != null) st.sets[item.set.name] = true;
-		if (item.chain?.name != null) st.chains[item.chain.name] = true;
-	}
-	return st;
-}
-
-function appctl_nft_schema() {
-	if (fs.readfile(APPCTL_SCHEMA_PATH) == appctl_timeout()) return false;
-	let st = nft_table_state();
-	let script = "";
-	if (st.chains.forward)
-		script += sprintf("flush chain inet %s forward\n", APPCTL_TABLE);
-	for (let a in appctl_active_apps())
-		for (let fam in [ "v4", "v6" ]) {
-			let name = appctl_setname(a.id, fam);
-			if (st.sets[name])
-				script += sprintf("delete set inet %s %s\n", APPCTL_TABLE, name);
-		}
-	if (script != "") {
-		fs.writefile(APPCTL_NFT_FILE, script);
-		cmd_output(sprintf("nft -f %s 2>/dev/null", APPCTL_NFT_FILE));
-		fs.unlink(APPCTL_NFT_FILE);
-	}
-	fs.mkdir(ALIAS_DIR);
-	fs.writefile(APPCTL_SCHEMA_PATH, appctl_timeout());
-	// 集合被重建，dnsmasq 缓存的句柄可能失效，需要重启后重新绑定
-	return true;
-}
-
-// 幂等创建表 / 集合 / 转发链。先查结构，只把缺失项合并成一个 nft -f，
-// 避免启用时启动数百个 nft 进程导致页面长时间转圈。
-// 集合带默认 timeout：dnsmasq 写元素时不带显式超时，内核会按集合默认值计时，
-// 超时内无新解析即自动过期，避免旧 IP 被复用后长期误归属。
-// 精准模式 30m / 宽松模式 12h（appctl_timeout）。
-function appctl_nft_base() {
-	let st = nft_table_state();
-	let script = "";
-	if (!st.exists)
-		script += sprintf("add table inet %s\n", APPCTL_TABLE);
-	if (!st.chains.forward)
-		script += sprintf(
-			"add chain inet %s forward '{ type filter hook forward priority -10; policy accept; }'\n",
-			APPCTL_TABLE);
-	// NFQUEUE 返回 accept 会终止当前链，queue 之后的规则不再执行。
-	// 因此把 packet mark -> ct mark 的复制放到 -5（晚于 -10、早于防火墙 filter）
-	// 的独立链，队列放行的包重入后才会走到这里。
-	if (!st.chains.fwpost)
-		script += sprintf(
-			"add chain inet %s fwpost '{ type filter hook forward priority -5; policy accept; }'\n",
-			APPCTL_TABLE);
-	for (let a in appctl_active_apps()) {
-		let v4 = appctl_setname(a.id, "v4");
-		let v6 = appctl_setname(a.id, "v6");
-		if (!st.sets[v4])
-			script += sprintf(
-				"add set inet %s %s '{ type ipv4_addr; flags interval; timeout %s; }'\n",
-				APPCTL_TABLE, v4, appctl_timeout());
-		// IPv6 必须单独建集合：iptables 时代的 ip daddr 规则完全匹配不到 v6 流量，
-		// 实测手机 8 秒内 211 个 v6 包 vs 6 个 v4 包，缺 v6 等于完全不生效
-		if (!st.sets[v6])
-			script += sprintf(
-				"add set inet %s %s '{ type ipv6_addr; flags interval; timeout %s; }'\n",
-				APPCTL_TABLE, v6, appctl_timeout());
-	}
-	if (script != "") {
-		fs.writefile(APPCTL_NFT_FILE, script);
-		cmd_output(sprintf("nft -f %s 2>/dev/null", APPCTL_NFT_FILE));
-		fs.unlink(APPCTL_NFT_FILE);
-	}
-}
-
-// 重建规则：集合与元素保留（dnsmasq 填好的 IP 不会被清空），仅刷新 chain。
-// 每条 (终端, 应用) 规则都带 counter 用于时长/流量统计；禁止的额外 drop。
-// 上、下行各一条（saddr/daddr），IPv4 与 IPv6 再各一条，comment 相同，
-// 采样时按 key 累加，得到双向真实流量。
-function appctl_apply_rules() {
-	appctl_nft_base();
-	let devs = appctl_read_devices();
-	let set = appctl_track_macs();
-	let script = sprintf("flush chain inet %s forward\nflush chain inet %s fwpost\n",
-	                     APPCTL_TABLE, APPCTL_TABLE);
-	let active = appctl_active_apps();
-	for (let mn in set) {
-		let d = devs[mn] ?? devs[device_key(mn)];
-		let has_block = d != null && length(d.block) > 0;
-		// 统计规则必须排在 DPI 之前：队列放行的包会终止本链，
-		// 后面的规则不再执行，否则被管控终端的应用时长会几乎归零。
-		for (let a in active) {
-			let blocked = d != null && index(d.block, a.id) >= 0;
-			let verdict = blocked ? " drop" : "";
-			for (let fam in [ "v4", "v6" ]) {
-				let af = (fam == "v4") ? "ip" : "ip6";
-				let sn = appctl_setname(a.id, fam);
-				let vd = blocked ? "block" : "allow";
-				let cm_up = sprintf("wr:%s:%s:up:%s", mn, a.id, vd);
-				let cm_down = sprintf("wr:%s:%s:down:%s", mn, a.id, vd);
-				// 上行：终端 -> 应用服务器；下行：应用服务器 -> 终端。
-				// 只统计上传会让视频类应用少算一个数量级，必须双向计数。
-				script += sprintf(
-					"add rule inet %s forward ether saddr %s %s daddr @%s counter%s comment \"%s\"\n" +
-					"add rule inet %s forward ether daddr %s %s saddr @%s counter%s comment \"%s\"\n",
-					APPCTL_TABLE, maccolon(mn), af, sn, verdict, cm_up,
-					APPCTL_TABLE, maccolon(mn), af, sn, verdict, cm_down);
-			}
-		}
-		// 本终端总流量（不受地址集合限制），用于反推「未识别应用」的用量：
-		// 允许类规则没有 verdict，包会继续走到这里，所以 total 含已识别部分。
-		// 被 drop 的禁止流量不会到这里，符合「禁止不计入使用」的预期。
-		// 上下行都计入，界面展示的才是真实总流量。
-		script += sprintf(
-			"add rule inet %s forward ether saddr %s counter comment \"wr:%s:*:up:total\"\n" +
-			"add rule inet %s forward ether daddr %s counter comment \"wr:%s:*:down:total\"\n",
-			APPCTL_TABLE, maccolon(mn), mn,
-			APPCTL_TABLE, maccolon(mn), mn);
-		// 严格模式：对存在被禁应用的终端，在 DPI 队列之前丢弃可绕过识别的通道
-		// （QUIC / 外部 DNS / 静态 DoH），必须排在 ct mark accept 快速路径之前
-		if (has_block && state.appctl.strict) {
-			let gw = state.self.ip ?? "";
-			script += sprintf(
-				"add rule inet %s forward ether saddr %s udp dport 443 counter drop\n",
-				APPCTL_TABLE, maccolon(mn));
-			if (match(gw, /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/)) {
-				script += sprintf(
-					"add rule inet %s forward ether saddr %s udp dport 53 ip daddr != %s counter drop\n" +
-					"add rule inet %s forward ether saddr %s tcp dport 53 ip daddr != %s counter drop\n",
-					APPCTL_TABLE, maccolon(mn), gw,
-					APPCTL_TABLE, maccolon(mn), gw);
-			}
-			script += sprintf(
-				"add rule inet %s forward ether saddr %s meta nfproto ipv6 udp dport 53 counter drop\n" +
-				"add rule inet %s forward ether saddr %s meta nfproto ipv6 tcp dport 53 counter drop\n",
-				APPCTL_TABLE, maccolon(mn), APPCTL_TABLE, maccolon(mn));
-			script += sprintf(
-				"add rule inet %s forward ether saddr %s ip daddr { %s } tcp dport 443 counter drop\n" +
-				"add rule inet %s forward ether saddr %s ip6 daddr { %s } tcp dport 443 counter drop\n",
-				APPCTL_TABLE, maccolon(mn), join(", ", APP_DOH_V4),
-				APPCTL_TABLE, maccolon(mn), join(", ", APP_DOH_V6));
-		}
-		// DPI 识别：所有被跟踪终端的首包送 queue，识别结果写入 ct mark：
-		//   - 0x1 已识别/放行，后续包直接 accept，不再重复入队
-		//   - 0x2 已识别且该终端封禁此应用，后续包直接 drop
-		//   - DNS/NTP 不进队列，避免无谓开销
-		//   - tcp 送带载荷的 ACK 包；udp 送新连接首包（QUIC/私有协议）
-		//   - 队列返回后由 fwpost 链把 packet mark 复制到 ct mark
-		script += sprintf(
-			"add rule inet %s forward ether saddr %s ct mark & 0x3 == 0x1 accept\n" +
-			"add rule inet %s forward ether saddr %s ct mark & 0x3 == 0x2 drop\n" +
-			"add rule inet %s forward ether saddr %s udp dport 53 accept\n" +
-			"add rule inet %s forward ether saddr %s udp dport 123 accept\n" +
-			"add rule inet %s forward ether saddr %s ct state established " +
-				"tcp flags & (fin|syn|rst|ack) == ack queue num %d bypass\n" +
-			"add rule inet %s forward ether saddr %s ct state new meta l4proto udp queue num %d bypass\n" +
-			"add rule inet %s fwpost ether saddr %s meta mark != 0 ct mark set meta mark\n",
-			APPCTL_TABLE, maccolon(mn),
-			APPCTL_TABLE, maccolon(mn),
-			APPCTL_TABLE, maccolon(mn),
-			APPCTL_TABLE, maccolon(mn),
-			APPCTL_TABLE, maccolon(mn), DPI_QUEUE,
-			APPCTL_TABLE, maccolon(mn), DPI_QUEUE,
-			APPCTL_TABLE, maccolon(mn));
-	}
-	fs.writefile(APPCTL_NFT_FILE, script);
-	cmd_output(sprintf("nft -f %s 2>/dev/null", APPCTL_NFT_FILE));
-	fs.unlink(APPCTL_NFT_FILE);
-	// chain 重建会把 counter 归零，重置快照避免把归零误判成「无流量」
-	state._nft_snap = null;
-	state._appstat_ts = 0;
-	state._track_key = join(",", sort(keys(set)));
-}
-
-/* 硬件 flow offload 与统计不可兼得：MTK hnat 卸载后流量不再经过 netfilter
-   forward 链，应用统计只能看到流建立时的首包（软件 flowtable 在 priority 0，
-   晚于本插件的 -10，不受影响，可保留）。应用管控开启期间自动挂起 hw offload，
-   关闭后恢复。只操作本机：统计发生在 CAP 的 forward 链，SAP 不做三层转发，
-   其 hw 状态与统计无关。hw_suspended 标记记录「是我们关的」，避免覆盖
-   用户手动关闭的设置。 */
-function appctl_hw_suspend(on) {
-	let cur = uci.cursor();
-	cur.load("firewall");
-	if (cur.get("firewall", "@defaults[0]") == null) return;
-	let hw_on = cur.get("firewall", "@defaults[0]", "flow_offloading_hw") == "1";
-	let cur2 = uci.cursor();
-	cur2.load("wifiroam");
-	let marked = cur2.get("wifiroam", "appctl", "hw_suspended") == "1";
-	if (on) {
-		if (!hw_on) return;
-		cur.set("firewall", "@defaults[0]", "flow_offloading_hw", "0");
-		cur.commit("firewall");
-		if (cur2.get("wifiroam", "appctl") == null)
-			cur2.set("wifiroam", "appctl", "appctl");
-		if (!marked) {
-			cur2.set("wifiroam", "appctl", "hw_suspended", "1");
-			cur2.commit("wifiroam");
-		}
-		cmd_output("( /etc/init.d/firewall reload >/dev/null 2>&1 ) &");
-	} else {
-		if (!marked) return;            // 不是我们挂起的：别动用户设置
-		cur.set("firewall", "@defaults[0]", "flow_offloading_hw", "1");
-		cur.commit("firewall");
-		cur2.delete("wifiroam", "appctl", "hw_suspended");
-		cur2.commit("wifiroam");
-		cmd_output("( /etc/init.d/firewall reload >/dev/null 2>&1 ) &");
-	}
-}
-
-/* NSS ECM 在驱动层直接转发已建立的连接，nft 的 forward 链看不到这些包，
-   应用统计会一直是空的。应用管控开启期间停掉 ECM，关闭后再恢复；
-   非 NSS 固件没有该服务，函数自动跳过。 */
-function appctl_ecm_suspend(on) {
-	if (on && state.cfg.role != "cap") return;
-	if (on && !fs.access(ECM_INIT)) return;
-	let cur = uci.cursor();
-	cur.load("wifiroam");
-	let marked = cur.get("wifiroam", "appctl", "ecm_suspended") == "1";
-	if (on) {
-		if (cur.get("wifiroam", "appctl") == null)
-			cur.set("wifiroam", "appctl", "appctl");
-		if (!marked) {
-			cur.set("wifiroam", "appctl", "ecm_suspended", "1");
-			cur.commit("wifiroam");
-		}
-		// 模块还在说明 ECM 仍在加速（首次开启或被别的服务重新拉起）
-		if (fs.access(ECM_MODULE))
-			cmd_output("( /etc/init.d/qca-nss-ecm stop >/dev/null 2>&1 ) &");
-	} else {
-		if (!marked) return;
-		cur.delete("wifiroam", "appctl", "ecm_suspended");
-		cur.commit("wifiroam");
-		cmd_output("( /etc/init.d/qca-nss-ecm start >/dev/null 2>&1 ) &");
-	}
-}
-
 // 未组网设备常用 WAN 口接在主路由网段，配对 TCP/UDP 会落在 WAN
 // 区域。仅在 unconfigured 角色临时放行 50607/50608，配对完成后删除。
 function pair_firewall_sync() {
@@ -1334,491 +535,6 @@ function pair_firewall_sync() {
 		// 启动/ubus 注册，期间所有页面请求都会一直转圈。
 		cmd_output("( /etc/init.d/firewall reload >/dev/null 2>&1 ) &");
 	}
-}
-
-function appctl_table_remove() {
-	appctl_dpi_daemon("stop");
-	if (fs.access(DPI_RECOGNIZED)) fs.unlink(DPI_RECOGNIZED);
-	cmd_output(sprintf("nft delete table inet %s 2>/dev/null", APPCTL_TABLE));
-	state._nft_snap = null;
-	state._appstat_ts = 0;
-	state._track_key = "";
-	state._dnslock_on = null;
-}
-
-/* ---------- DPI ---------- */
-/* 把「有被禁应用的终端 → 该终端所有被禁应用的域名」写到 blocklist，
-   wifiroam-dpi 读取后对匹配 SNI 的连接 drop。
-   格式：每行 <mac> <dom1>,<dom2>,...
-   域名来自 APP_DEFS[*].domains（只取被禁应用的）。 */
-function appctl_dpi_write_blocklist() {
-	let devs = appctl_read_devices();
-	let lines = [], applines = [];
-	for (let mn in devs) {
-		let d = devs[mn];
-		if (!d || !length(d.block)) continue;
-		let doms = {};
-		for (let bid in d.block) {
-			let a = appctl_app(bid);
-			if (!a) continue;
-			for (let dmn in a.domains) doms[dmn] = true;
-		}
-		for (let member in device_members_of(mn)) {
-			let mac = maccolon(member);
-			if (length(keys(doms)))
-				push(lines, sprintf("%s %s", mac, join(",", keys(doms))));
-			// 应用 id 形式供 DPI 按特征识别后直接判定封禁
-			push(applines, sprintf("%s %s", mac, join(",", d.block)));
-		}
-	}
-	fs.mkdir("/tmp/wifiroam");
-	fs.writefile(DPI_BLOCKLIST, join("\n", lines) + "\n");
-	fs.writefile(DPI_BLOCK_APPS, join("\n", applines) + "\n");
-}
-
-// 把当前跟踪/封禁应用的 DPI 特征写到 /tmp，wifiroam-dpi 读取后按
-// SNI/Host 子串、请求路径、字节偏移特征识别应用，比等 DNS 更快更准。
-function appctl_dpi_write_signatures() {
-	let lines = [];
-	for (let a in appctl_active_apps()) {
-		for (let u in (a.urls ?? []))
-			push(lines, sprintf("U\t%s\t%s", u, a.id));
-		for (let r in (a.reqs ?? []))
-			push(lines, sprintf("R\t%s\t%s", r, a.id));
-		for (let d in (a.dicts ?? []))
-			push(lines, sprintf("D\t%s\t%s\t%s\t%s\t%s\t%s",
-				a.id, d.proto ?? "", d.sport ?? "", d.dport ?? "",
-				d.dict ?? "", replace(d.search ?? "", /\t/g, " ")));
-	}
-	fs.mkdir("/tmp/wifiroam");
-	fs.writefile(DPI_SIGNATURES, join("\n", lines) + "\n");
-}
-
-/* Resolve the actual running wifiroam-dpi PID.  The PID file may be
- * stale (e.g. daemon restarted by a different path), so fall back to
- * pidof which scans /proc.  Returns "" if not running. */
-function appctl_dpi_pid() {
-	let live = trim(cmd_output("pidof wifiroam-dpi 2>/dev/null"));
-	if (live != "") return split(live, " ")[0];   /* first match */
-	let pid = fs.readfile(DPI_PIDFILE);
-	if (pid && cmd_output(sprintf("kill -0 %s 2>/dev/null && echo 1", trim(pid))) == "1")
-		return trim(pid);
-	return "";
-}
-
-/* 管理 wifiroam-dpi 守护进程。action: start|stop|reload */
-appctl_dpi_daemon = function(action) {
-	if (action == "stop") {
-		let pid = appctl_dpi_pid();
-		if (pid != "") cmd_output(sprintf("kill %s 2>/dev/null", pid));
-		fs.unlink(DPI_PIDFILE);
-		return;
-	}
-	let pid = appctl_dpi_pid();
-	let running = pid != "";
-	if (action == "reload") {
-		if (running) {
-			appctl_dpi_write_blocklist();
-			appctl_dpi_write_signatures();
-			cmd_output(sprintf("kill -HUP %s 2>/dev/null", pid));
-		}
-		return;
-	}
-	/* start */
-	appctl_dpi_write_blocklist();
-	appctl_dpi_write_signatures();
-	if (running) {
-		/* Already running: blocklist was just rewritten, notify the
-		 * daemon so it picks up the new domain set.  (Without this,
-		 * a wifiroamd restart leaves the daemon serving the stale
-		 * in-memory blocklist.) */
-		cmd_output(sprintf("kill -HUP %s 2>/dev/null", pid));
-		return;
-	}
-	// 必须重定向子进程的 stdout/stderr：否则它会继承 cmd_output 的管道，
-	// read("all") 永远等不到 EOF，启用应用管控的 ubus 调用会一直挂起。
-	cmd_output(sprintf("%s >/dev/null 2>&1 & echo $! > %s", DPI_DAEMON, DPI_PIDFILE));
-};
-
-/* 消费 DPI 识别结果：wifiroam-dpi 按 SNI/Host/字节特征识别出应用后，
-   把 <appid> <服务器IP> 追加到 /tmp/wifiroam/dpi_recognized；这里用
-   rename 原子取走，批量写入对应应用的 nft 集合，计数器即可开始归属。
-   识别发生在连接首包，通常 1-2 秒内即可见效，不再依赖 DNS 解析。 */
-function appctl_dpi_recognized_consume() {
-	let src = DPI_RECOGNIZED, tmp = DPI_RECOGNIZED + ".read";
-	if (!fs.access(src)) return;
-	try { fs.rename(src, tmp); } catch (e) { return; }
-	let text = "";
-	try { text = fs.readfile(tmp) ?? ""; } catch (e) {}
-	fs.unlink(tmp);
-	if (text == "") return;
-	let active = {};
-	for (let a in appctl_active_apps()) active[a.id] = a;
-	let elems = {};
-	for (let line in split(text, "\n")) {
-		let p = split(trim(line ?? ""), " ");
-		if (length(p) != 2) continue;
-		let id = p[0], ip = p[1];
-		if (active[id] == null) continue;
-		let fam = index(ip, ":") >= 0 ? "v6" : "v4";
-		if (fam == "v4" && match(ip, /^\d{1,3}(\.\d{1,3}){3}$/) == null) continue;
-		if (fam == "v6" && match(ip, /^[0-9a-fA-F:]+$/) == null) continue;
-		let sn = appctl_setname(id, fam);
-		if (elems[sn] == null) elems[sn] = [];
-		push(elems[sn], ip);
-	}
-	let cmd = "", n = 0;
-	for (let sn, ips in elems) {
-		let uniq = {};
-		for (let ip in ips) uniq[ip] = true;
-		for (let ip in keys(uniq)) {
-			cmd += sprintf("nft add element inet %s %s { %s } 2>/dev/null; ",
-				APPCTL_TABLE, sn, ip);
-			if (++n >= 200) break;
-		}
-		if (n >= 200) break;
-	}
-	if (cmd != "") cmd_output(cmd);
-}
-
-/* DNS 出口锁定：只要应用识别开启，就把客户端侧的 53 重定向到本机
-   dnsmasq（否则 App 自带的 HTTPDNS/私有 DNS 会让域名集合长期为空，
-   这是识别不到应用最主要的原因）。DoT(853) 与知名公共 DoH 的 443
-   只在精准模式下拦截，避免普通模式过度影响终端。
-   只匹配 br-lan / br-guest 入方向，路由器自身出向不受影响；
-   redirect 的回包由 conntrack 自动改回原始源地址，客户端无感知。
-   实测内核不支持规则内带 timeout 的集合元素刷新，故只锁 DNS 不做刷新。 */
-function appctl_dnslock_apply(nat_on, strict_on) {
-	nat_on = nat_on == true;
-	strict_on = strict_on == true;
-	let sig = (nat_on ? "1" : "0") + (strict_on ? "1" : "0");
-	if (sig == state._dnslock_on) return;
-	state._dnslock_on = sig;
-	// 先单独清旧链：链不存在/非空的报错由 shell 吞掉（nft -f 遇错会中止
-	// 整个文件，不能把幂等清理和创建放进同一脚本）
-	cmd_output(sprintf("nft flush chain inet %s dnsnat 2>/dev/null; nft delete chain inet %s dnsnat 2>/dev/null",
-		APPCTL_TABLE, APPCTL_TABLE));
-	cmd_output(sprintf("nft flush chain inet %s dnslock 2>/dev/null; nft delete chain inet %s dnslock 2>/dev/null",
-		APPCTL_TABLE, APPCTL_TABLE));
-	if (!nat_on && !strict_on) return;
-	let iifs = sprintf('{ "%s", "%s" }', state.brdev, GUEST_BRIDGE);
-	// 注意：这是 nft -f 脚本（无 shell），块定义不能带单引号
-	let script = "";
-	if (nat_on) {
-		script += sprintf(
-			"add chain inet %s dnsnat { type nat hook prerouting priority dstnat; policy accept; }\n" +
-			"add rule inet %s dnsnat iifname %s udp dport 53 counter redirect\n" +
-			"add rule inet %s dnsnat iifname %s tcp dport 53 counter redirect\n" +
-			"add rule inet %s dnsnat iifname %s meta nfproto ipv6 udp dport 53 counter redirect\n" +
-			"add rule inet %s dnsnat iifname %s meta nfproto ipv6 tcp dport 53 counter redirect\n",
-			APPCTL_TABLE, APPCTL_TABLE, iifs, APPCTL_TABLE, iifs,
-			APPCTL_TABLE, iifs, APPCTL_TABLE, iifs);
-	}
-	if (strict_on) {
-		script += sprintf(
-			"add chain inet %s dnslock { type filter hook prerouting priority -5; policy accept; }\n" +
-			"add rule inet %s dnslock iifname %s meta l4proto { tcp, udp } th dport 853 counter drop\n" +
-			"add rule inet %s dnslock iifname %s ip daddr { %s } tcp dport 443 counter drop\n" +
-			"add rule inet %s dnslock iifname %s ip6 daddr { %s } tcp dport 443 counter drop\n",
-			APPCTL_TABLE, APPCTL_TABLE, iifs,
-			APPCTL_TABLE, iifs, join(", ", APP_DOH_V4),
-			APPCTL_TABLE, iifs, join(", ", APP_DOH_V6));
-	}
-	fs.writefile(APPCTL_NFT_FILE, script);
-	cmd_output(sprintf("nft -f %s 2>/dev/null", APPCTL_NFT_FILE));
-	fs.unlink(APPCTL_NFT_FILE);
-}
-
-// 按天分桶只保留最近 7 天：日期字符串字典序即时间序，删最旧的
-function prune_days(map, keep) {
-	let ks = sort(keys(map));
-	while (length(ks) > (keep ?? 7)) {
-		delete map[ks[0]];
-		shift(ks);
-	}
-}
-
-function appctl_roll_day() {
-	let lt = localtime(time());
-	let day = sprintf("%04d-%02d-%02d", lt.year, lt.mon, lt.mday);
-	if (state.appctl.day == day) return;
-	state.appctl.day = day;
-	for (let mn, apps in state.appctl.stats)
-		for (let app, v in apps) {
-			v.today = 0;
-			v.btoday = 0;
-			if (v.days) prune_days(v.days);
-			if (v.bdays) prune_days(v.bdays);
-		}
-	for (let mn, d in state.appctl.online)
-		prune_days(d);
-	for (let mn, d in state.appctl.ndata)
-		prune_days(d);
-	state._appstat_dirty = true;
-}
-
-function appctl_add_time(mn, app, dt, now) {
-	if (!state.appctl.stats[mn]) state.appctl.stats[mn] = {};
-	if (!state.appctl.stats[mn][app])
-		state.appctl.stats[mn][app] = { today: 0, total: 0, last: 0 };
-	let v = state.appctl.stats[mn][app];
-	v.today += dt;
-	v.total += dt;
-	v.last = now;
-	if (!v.days) v.days = {};
-	v.days[state.appctl.day] = (v.days[state.appctl.day] ?? 0) + dt;
-	state._appstat_dirty = true;
-}
-
-// 应用流量（字节）：按天分桶，与时长分开存放，老数据没有这些字段时按 0 处理
-function appctl_add_bytes(mn, app, by, now) {
-	if (by <= 0) return;
-	if (!state.appctl.stats[mn]) state.appctl.stats[mn] = {};
-	if (!state.appctl.stats[mn][app])
-		state.appctl.stats[mn][app] = { today: 0, total: 0, last: 0 };
-	let v = state.appctl.stats[mn][app];
-	v.btoday = (v.btoday ?? 0) + by;
-	v.btotal = (v.btotal ?? 0) + by;
-	if (!v.bdays) v.bdays = {};
-	v.bdays[state.appctl.day] = (v.bdays[state.appctl.day] ?? 0) + by;
-	state._appstat_dirty = true;
-}
-
-// 终端总流量（含未识别应用），用于在界面上展示「其他」的用量
-function appctl_add_traffic(mn, by) {
-	if (by <= 0) return;
-	if (!state.appctl.ndata[mn]) state.appctl.ndata[mn] = {};
-	let d = state.appctl.ndata[mn];
-	d[state.appctl.day] = (d[state.appctl.day] ?? 0) + by;
-	state._appstat_dirty = true;
-}
-
-// 每轮取一次 nft counter 快照（包数与字节），达到阈值的应用才累加时长，
-// 时间按实际差值累加（不按固定 TICK 累加，避免调度漂移累积误差）。
-function appctl_sample() {
-	if (state.cfg.role != "cap" || !state.appctl.enabled) return;
-	let out = cmd_output(sprintf("nft -j list table inet %s 2>/dev/null", APPCTL_TABLE));
-	if (out == "") return;
-	let data;
-	try { data = json(out); } catch (e) { return; }
-	if (type(data) != "object" || type(data.nftables) != "array") return;
-
-	let now = time();
-	let dt = now - state._appstat_ts;
-	if (!state._appstat_ts || dt <= 0 || dt > 180)
-		dt = int(TICK_INTERVAL / 1000);
-
-	let snap = state._nft_snap ?? {};
-	let fresh = {};
-	let owner = {};
-
-	for (let item in data.nftables) {
-		let r = item.rule;
-		if (!r) continue;
-		let p = split(r.comment ?? "", ":");
-		if (p[0] != "wr") continue;
-		// 新格式 wr:<mac>:<app>:<up|down>:<verdict>；兼容旧版 4 段规则（仅上行）
-		let mn, app, dir, verdict;
-		if (length(p) == 5) {
-			mn = p[1]; app = p[2]; dir = p[3]; verdict = p[4];
-		} else if (length(p) == 4) {
-			mn = p[1]; app = p[2]; dir = "up"; verdict = p[3];
-		} else continue;
-		let pk = 0, by = 0;
-		for (let e in r.expr)
-			if (e.counter) {
-				pk = int(e.counter.packets ?? 0);
-				by = int(e.counter.bytes ?? 0);
-				break;
-			}
-		// v4/v6、上行/下行规则的 comment 相同（方向段除外），按 key 累加；
-		// 直接赋值会让后一条覆盖前一条
-		let key = mn + "|" + app;
-		let f = fresh[key];
-		if (!f) {
-			f = { pk: 0, by: 0, up_pk: 0, up_by: 0, block: false };
-			fresh[key] = f;
-		}
-		f.pk += pk;
-		f.by += by;
-		if (dir == "up") {
-			f.up_pk += pk;
-			f.up_by += by;
-		}
-		if (verdict == "block") f.block = true;
-		owner[key] = [ mn, app ];
-	}
-
-	for (let key, t in fresh) {
-		let prev = snap[key];
-		// 计数被清零（规则重建 / 服务重启）时跳过本轮，避免把归零当增量
-		if (!prev || t.pk < prev.pk) continue;
-		let dby = t.by - (prev.by ?? 0);
-		if (dby < 0) dby = 0;
-		// 使用时长只按上行判断：后台下载不应把锁屏/待机中的 App 记为在用
-		let dupk = t.up_pk - (prev.up_pk ?? 0);
-		let duby = t.up_by - (prev.up_by ?? 0);
-		if (dupk < 0) dupk = 0;
-		if (duby < 0) duby = 0;
-		let mn = owner[key][0], app = owner[key][1];
-		// 被禁止的流量是「拦截尝试」，既不算流量也不算使用时长
-		if (t.block) continue;
-		if (app == "*") {
-			appctl_add_traffic(mn, dby);
-			continue;
-		}
-		appctl_add_bytes(mn, app, dby, now);
-		// 达标才算「在使用」：单包心跳、SDK 保活不再被计成整窗口时长。
-		// 精准模式要求包数与字节同时达标（且关系），锁屏长连接心跳（
-		// 一个窗口内通常只有零星小包）不再被误判为使用
-		let active;
-		if (appctl_enhanced())
-			active = (dupk >= APP_ACT_ENH_PK && duby >= APP_ACT_ENH_BYTES);
-		else
-			active = (dupk >= APP_ACT_MIN_PK || duby >= APP_ACT_MIN_BYTES);
-		if (active)
-			appctl_add_time(mn, app, dt, now);
-	}
-
-	state._nft_snap = fresh;
-	state._appstat_ts = now;
-}
-
-function appstats_load() {
-	try {
-		let d = json(fs.readfile(APPSTATS_PATH));
-		if (type(d) == "object") {
-			state.appctl.stats = d.stats ?? {};
-			state.appctl.day = d.day ?? "";
-			state.appctl.online = d.online ?? {};
-			state.appctl.ndata = d.ndata ?? {};
-			// 旧版只累计上行，数字偏小；升级后保留使用时长/在线数据，
-			// 清空流量桶，避免新旧口径混在一起继续显示“假流量”。
-			if (int(d.ver ?? 1) < APPSTATS_VER) {
-				for (let mn, apps in state.appctl.stats)
-					for (let app, v in apps) {
-						delete v.btoday;
-						delete v.btotal;
-						delete v.bdays;
-					}
-				state.appctl.ndata = {};
-				state._appstat_dirty = true;
-			}
-		}
-	} catch (e) { /* first boot */ }
-}
-
-function appstats_save() {
-	fs.mkdir(ALIAS_DIR);
-	fs.writefile(APPSTATS_PATH, sprintf("%.J", {
-		ver: APPSTATS_VER, day: state.appctl.day, stats: state.appctl.stats,
-		online: state.appctl.online, ndata: state.appctl.ndata,
-	}));
-	state._appstat_dirty = false;
-	state._appstat_saved = time();
-}
-
-// 客户端常用 App 内置 HTTPDNS 或外部 DNS，dnsmasq 看不到这些查询，集合长期
-// 只有零星 IP，规则自然拦不住。这里由路由器自己周期性解析应用域名：dnsmasq
-// 的 nftset 对任何来源的应答都会写集合，等于替客户端补一次 DNS。
-function appctl_warm_list() {
-	let out = [];
-	// 只预热被跟踪的常用应用，避免 cfg 全量域名的 DNS 压力
-	for (let a in APP_TRACKED)
-		for (let d in (a.probes ?? []))
-			push(out, d);
-	for (let a in APP_TRACKED) {
-		for (let d in a.domains) {
-			push(out, d);
-			push(out, "www." + d);
-		}
-	}
-	return out;
-}
-
-// 首次启用/启动时在后台批量解析关注域名，避免只靠每 10 秒一个的预热
-// 让用户等上几十分钟才看到识别结果。脚本后台执行，不阻塞主循环。
-function appctl_warm_burst() {
-	let list = appctl_warm_list();
-	if (!length(list)) return;
-	let body = "#!/bin/sh\n";
-	for (let i = 0; i < length(list); i++) {
-		body += sprintf("nslookup %s 127.0.0.1 >/dev/null 2>&1 &\n", list[i]);
-		if ((i + 1) % 16 == 0) body += "wait\n";
-	}
-	body += "wait\n";
-	let script = "/tmp/wifiroam-warm.sh";
-	fs.writefile(script, body);
-	// 延迟 3 秒，等后台 dnsmasq 重启完成后再解析，否则集合还没绑定
-	cmd_output(sprintf("chmod +x %s; ( sleep 3; %s >/dev/null 2>&1 ) &", script, script));
-}
-
-function appctl_warm_step() {
-	if (state._warm_list == null)
-		state._warm_list = appctl_warm_list();
-	let list = state._warm_list;
-	if (!length(list)) return;
-	let host = list[state._warm_i % length(list)];
-	state._warm_i++;
-	// 每个 tick 只解析一个主机，避免一次性几十次查询拖住主循环
-	cmd_output(sprintf("timeout 3 nslookup %s 127.0.0.1 >/dev/null 2>&1", host));
-}
-
-function appctl_tick() {
-	appctl_roll_day();
-	online_sample();
-	if (state.cfg.role == "cap" && state.appctl.enabled) {
-		// 在线终端变化（入网/离网/漫游）时重建规则，新终端立即纳入统计
-		let set = appctl_track_macs();
-		if (join(",", sort(keys(set))) != state._track_key)
-			appctl_apply_rules();
-		appctl_warm_step();
-		// DPI 进程异常退出时自动拉起；queue 带 bypass，期间不会断网
-		if (trim(cmd_output("pidof wifiroam-dpi 2>/dev/null")) == "") {
-			appctl_dpi_daemon("start");
-			appctl_apply_rules();
-		}
-		// 开启识别即重定向 53；DoT/DoH 拦截仅在精准模式
-		appctl_dnslock_apply(state.appctl.enabled, appctl_enhanced());
-		// ECM 可能被网络重载等动作重新拉起，发现后再次停掉
-		if (fs.access(ECM_MODULE)) appctl_ecm_suspend(true);
-	}
-	appctl_sample();
-	if (state._appstat_dirty && time() - state._appstat_saved >= APPSTATS_FLUSH)
-		appstats_save();
-}
-
-function appctl_load() {
-	let cur = uci.cursor();
-	cur.load("wifiroam");
-	state.appctl.enabled = cur.get("wifiroam", "appctl", "enabled") == "1";
-	state.appctl.enhanced = cur.get("wifiroam", "appctl", "enhanced") == "1";
-	state.appctl.strict = cur.get("wifiroam", "appctl", "strict") == "1";
-	appctl_read_devices();
-	appstats_load();
-	if (state.cfg.role != "cap" || !state.appctl.enabled) {
-		// 关闭状态也要清掉上次运行残留的 nft 规则（含 DNS 重定向），
-		// 并把精准模式挂起的 hw offload 恢复回来
-		if (state.cfg.role == "cap") {
-			appctl_table_remove();
-			appctl_hw_suspend(false);
-			if (appctl_dnsmasq_sync(false))
-				dnsmasq_restart_async();
-		}
-		appctl_ecm_suspend(false);
-		return;
-	}
-	let schema_changed = appctl_nft_schema();
-	appctl_apply_rules();
-	appctl_dpi_daemon("start");
-	appctl_dnslock_apply(state.appctl.enabled, appctl_enhanced());
-	appctl_hw_suspend(state.appctl.enabled);
-	appctl_ecm_suspend(true);
-	// 升级后新增了 v6 集合，需把 dnsmasq 的 ipset 段补齐（内容一致时不会重启）；
-	// 集合结构刚被重建时也必须重启，让 dnsmasq 重新绑定新集合
-	if (schema_changed || appctl_dnsmasq_sync(true))
-		dnsmasq_restart_async();
-	appctl_warm_burst();
 }
 
 // ------------------------------------------------- flow offloading (network)
@@ -2912,43 +1628,6 @@ function local_clients() {
 	}
 	return clients;
 }
-
-// 参与统计/管控的终端：已配置 appdev 的设备 + 本机在线终端 + 对端 AP 上报的终端。
-// 若只给「配置过禁止应用」的设备建规则，其余终端没有任何 counter，时长永远为 0。
-appctl_track_macs = function() {
-	let set = {};
-	for (let key in state.appctl.devices)
-		for (let mn in device_members_of(key)) set[mn] = true;
-	let lc = local_clients();
-	for (let mn in lc) set[mn] = true;
-	for (let pmn, p in state.peers)
-		for (let mn in (p.clients ?? {})) set[mn] = true;
-	return set;
-};
-
-// 在线时长按天累计：CAP 每 tick 给当前在线终端（本机 + SAP 上报）加窗口秒数，
-// 与 appctl 开关无关，供「上网统计」的昨日/今日/过去七天查询
-online_sample = function() {
-	if (state.cfg.role != "cap") return;
-	let now = time();
-	let dt = now - (state._online_ts ?? 0);
-	if (!state._online_ts || dt <= 0 || dt > 180)
-		dt = int(TICK_INTERVAL / 1000);
-	state._online_ts = now;
-
-	let seen = {};
-	let lc = local_clients();
-	for (let mn in lc) seen[mn] = true;
-	for (let pmn, p in state.peers)
-		for (let mn in (p.clients ?? {})) seen[mn] = true;
-
-	let day = state.appctl.day;
-	for (let mn in seen) {
-		if (!state.appctl.online[mn]) state.appctl.online[mn] = {};
-		state.appctl.online[mn][day] = (state.appctl.online[mn][day] ?? 0) + dt;
-	}
-	if (length(keys(seen))) state._appstat_dirty = true;
-};
 
 function diff_events(prev, cur, apname) {
 	for (let mn in keys(cur))
@@ -5802,48 +4481,6 @@ function find_client(key) {
 	return { node: client_node(best.mn, best.c, best.pmn), ap: best.ap };
 }
 
-// 历史统计按原始 MAC 保存，输出时合并到当前设备组
-function appctl_public_stats() {
-	let out = {};
-	for (let mn, apps in state.appctl.stats) {
-		let key = device_key(mn);
-		if (!out[key]) out[key] = {};
-		for (let app, v in apps) {
-			if (!out[key][app])
-				out[key][app] = { today: 0, total: 0, last: 0,
-				                  btoday: 0, btotal: 0, days: {}, bdays: {} };
-			let o = out[key][app];
-			o.today += v.today ?? 0;
-			o.total += v.total ?? 0;
-			o.btoday += v.btoday ?? 0;
-			o.btotal += v.btotal ?? 0;
-			if (int(v.last ?? 0) > o.last) o.last = v.last;
-			for (let day, sec in (v.days ?? {}))
-				o.days[day] = (o.days[day] ?? 0) + sec;
-			for (let day, by in (v.bdays ?? {}))
-				o.bdays[day] = (o.bdays[day] ?? 0) + by;
-		}
-	}
-	return out;
-}
-
-function appctl_public_days(src, online) {
-	let out = {};
-	for (let mn, days in src) {
-		let key = device_key(mn);
-		if (!out[key]) out[key] = {};
-		for (let day, value in days) {
-			// 在线时长是设备是否在线，不是各频段时长之和，旧数据取最大值
-			if (online) {
-				if ((value ?? 0) > (out[key][day] ?? 0)) out[key][day] = value ?? 0;
-			} else {
-				out[key][day] = (out[key][day] ?? 0) + (value ?? 0);
-			}
-		}
-	}
-	return out;
-}
-
 let api_obj = {
 	status: {
 		args: { ubus_rpc_session: "" },
@@ -5996,11 +4633,6 @@ let api_obj = {
 				return { ok: false, error: "invalid_mac" };
 			let r = device_ungroup(mn);
 			if (r.ok) {
-				appctl_read_devices();
-				if (state.appctl.enabled) {
-					appctl_apply_rules();
-					appctl_dpi_daemon("reload");
-				}
 				ban_apply(true);
 			}
 			return r;
@@ -6446,48 +5078,6 @@ let api_obj = {
 			return { events: ev };
 		},
 	},
-	appctl_status: {
-		// apps=false 供 15 秒轮询使用：应用库（2000+ 条）只在首次加载时传，
-		// 避免每次轮询都序列化上百 KB 导致页面刷新很慢。
-		args: { ubus_rpc_session: "", apps: true },
-		call: function(req) {
-			let apps = [];
-			if (req.args.apps != false) {
-				for (let a in APP_DEFS)
-					push(apps, { id: a.id, name: a.name, cat: a.cat ?? "" });
-			}
-
-			let devices = {};
-			for (let mn, d in state.appctl.devices)
-				devices[mn] = { name: d.name, block: d.block };
-
-			return {
-				ok: state.cfg.role == "cap",
-				error: state.cfg.role == "cap" ? "" : "not_cap",
-				enabled: state.appctl.enabled,
-				enhanced: state.appctl.enhanced == true,
-				strict: state.appctl.strict == true,
-				day: state.appctl.day,
-				apps, cats: APP_CATS, devices, stats: appctl_public_stats(),
-				online: appctl_public_days(state.appctl.online, true),
-				ndata: appctl_public_days(state.appctl.ndata, false),
-				track_limit: app_cfg_track_limit(),
-				tracked: length(APP_TRACKED),
-				ecm: fs.access(ECM_MODULE),
-				cfg: {
-					source: APP_CFG_META.source ?? "",
-					version: APP_CFG_META.version ?? "",
-					apps: length(APP_DEFS),
-					domains: APP_CFG_META.domains ?? 0,
-					cats: length(APP_CATS),
-					tracked: length(APP_TRACKED),
-					track_limit: app_cfg_track_limit(),
-					error: APP_CFG_META.error ?? "",
-					ts: APP_CFG_META.ts ?? 0,
-				},
-			};
-		},
-	},
 	ban_list: {
 		args: { ubus_rpc_session: "" },
 		call: function(req) {
@@ -6612,8 +5202,7 @@ let api_obj = {
 		},
 	},
 	/* 硬件/软件 flow offload 状态：fw4 的 flowtable 一旦命中，后续数据包会绕过
-	   netfilter 链，inet wifiroam forward 里的 counter 不再增长，应用统计与
-	   访问控制都会受影响。这里读 fw4 的实际 forward 链判断是否真的生效。 */
+	   netfilter 链。这里读 fw4 的实际 forward 链判断是否真的生效。 */
 	offload_status: {
 		args: { ubus_rpc_session: "" },
 		call: function(req) {
@@ -6625,7 +5214,6 @@ let api_obj = {
 				"flow add") >= 0;
 			return { enabled: sw, hw: hw, active: active,
 			         role: state.cfg.role,
-			         paused: state.cfg.role == "cap" && state.appctl.enabled,
 			         last: state.last_offload };
 		},
 	},
@@ -6636,9 +5224,6 @@ let api_obj = {
 			if (state.cfg.role != "cap")
 				return { ok: false, error: "not_cap" };
 			let on = req.args.enabled ? true : false;
-			// 应用管控需要完整计数，开启期间不允许重新打开硬件加速
-			if (on && state.appctl.enabled)
-				return { ok: false, error: "appctl_on" };
 			let ok = offload_apply(on);
 			if (!ok)
 				return { ok: false, error: "no_firewall_defaults" };
@@ -6653,161 +5238,6 @@ let api_obj = {
 			for (let mn, p in state.peers)
 				if (p.authed) push_offload_to(mn, on);
 			return { ok: true, enabled: on, results: results };
-		},
-	},
-	set_appctl: {
-		// 调用方必须显式传 enhanced（ubus 参数是白名单校验，未声明的参数会被拒；
-		// 默认值取 false，类型可推断，publish 正常）。strict 留空表示沿用当前值。
-		args: { ubus_rpc_session: "", enabled: false, enhanced: false,
-		        strict: "", track_limit: "" },
-		call: function(req) {
-			if (state.cfg.role != "cap")
-				return { ok: false, error: "not_cap" };
-			let on = req.args.enabled ? true : false;
-			let cur = uci.cursor();
-			cur.load("wifiroam");
-			// 老配置里可能没有 appctl section，先按类型创建再写选项
-			if (cur.get("wifiroam", "appctl") == null)
-				cur.set("wifiroam", "appctl", "appctl");
-			// enhanced 为必填调用参数（前端所有调用点都显式传当前值）
-			let enh = req.args.enhanced ? true : false;
-			let strict = state.appctl.strict == true;
-			if (req.args.strict == "1") strict = true;
-			else if (req.args.strict == "0") strict = false;
-			let tl = int(req.args.track_limit ?? 0);
-			if (tl > 0) {
-				if (tl < APP_TRACK_LIMIT_MIN) tl = APP_TRACK_LIMIT_MIN;
-				if (tl > APP_TRACK_LIMIT_MAX) tl = APP_TRACK_LIMIT_MAX;
-				cur.set("wifiroam", "appctl", "track_limit", "" + tl);
-			} else {
-				tl = app_cfg_track_limit();
-			}
-			cur.set("wifiroam", "appctl", "enabled", on ? "1" : "0");
-			cur.set("wifiroam", "appctl", "enhanced", enh ? "1" : "0");
-			cur.set("wifiroam", "appctl", "strict", strict ? "1" : "0");
-			cur.commit("wifiroam");
-			state.appctl.enabled = on;
-			state.appctl.enhanced = enh;
-			state.appctl.strict = strict;
-			app_track_rebuild(tl);
-			// 跟踪集合变化后，DNS 预热缓存需要按新应用域名重建
-			state._warm_list = null;
-			state._warm_i = 0;
-			state.appctl.devices = appctl_read_devices();
-
-			let dirty = appctl_dnsmasq_sync(on);
-			if (on) {
-				// 精准/宽松切换会改变集合默认超时：schema 标记不一致即重建集合
-				if (appctl_nft_schema()) dirty = true;
-				appctl_apply_rules();
-				appctl_dpi_daemon("start");
-				appctl_dnslock_apply(on, enh);
-				appctl_hw_suspend(on);
-				appctl_ecm_suspend(true);
-			}
-			else {
-				appctl_table_remove();
-				appctl_hw_suspend(false);
-				appctl_ecm_suspend(false);
-			}
-			// dnsmasq 需要重读 nftset 配置才生效，约 1s DNS 瞬断
-			if (dirty)
-				dnsmasq_restart_async();
-			if (on)
-				appctl_warm_burst();
-			return { ok: true, enabled: on, enhanced: enh, strict,
-			         track_limit: tl, tracked: length(APP_TRACKED) };
-		},
-	},
-	set_app_policy: {
-		args: { ubus_rpc_session: "", mac: "", app: "", action: "" },
-		call: function(req) {
-			if (state.cfg.role != "cap")
-				return { ok: false, error: "not_cap" };
-			let a = req.args;
-			let mn = device_key(a.mac ?? "");
-			if ((length(mn) != 12 && !match(mn, /^g[0-9a-f]{12}$/)) ||
-			    !appctl_app(a.app ?? ""))
-				return { ok: false, error: "invalid_args" };
-			if (!state.appctl.enabled)
-				return { ok: false, error: "disabled" };
-			if (index([ "block", "allow" ], a.action ?? "") < 0)
-				return { ok: false, error: "invalid_action" };
-
-			let devs = appctl_read_devices();
-			let cur_dev = devs[mn] ?? devs[device_key(mn)];
-			let blocks = [];
-			for (let b in (cur_dev?.block ?? []))
-				push(blocks, b);
-			let i = index(blocks, a.app);
-			if (a.action == "block" && i < 0) push(blocks, a.app);
-			if (a.action == "allow" && i >= 0) splice(blocks, i, 1);
-
-			let name = cur_dev?.name ?? "";
-			if (name == "")
-				name = find_client(mn)?.node?.name ?? "";
-			appctl_write_device(mn, blocks, name);
-			appctl_read_devices();
-			// 被封禁的应用可能不在常用跟踪列表里，需要临时补 dnsmasq 段
-			let dirty = appctl_dnsmasq_sync(state.appctl.enabled);
-			appctl_apply_rules();
-			appctl_dpi_daemon("reload");
-			if (dirty)
-				dnsmasq_restart_async();
-			return { ok: true, mac: mn, app: a.app, action: a.action, block: blocks };
-		},
-	},
-	set_app_cfg: {
-		args: { ubus_rpc_session: "", content: "", track_limit: "" },
-		call: function(req) {
-			if (state.cfg.role != "cap")
-				return { ok: false, error: "not_cap" };
-			let content = req.args.content ?? "";
-			if (length(content) < 32)
-				return { ok: false, error: "empty" };
-			if (length(content) > 4 * 1024 * 1024)
-				return { ok: false, error: "too_large" };
-			let parsed = app_cfg_parse(content);
-			if (parsed == null || !length(parsed.apps))
-				return { ok: false, error: "invalid" };
-
-			let tl = int(req.args.track_limit ?? 0);
-			if (tl > 0) {
-				if (tl < APP_TRACK_LIMIT_MIN) tl = APP_TRACK_LIMIT_MIN;
-				if (tl > APP_TRACK_LIMIT_MAX) tl = APP_TRACK_LIMIT_MAX;
-			} else {
-				tl = app_cfg_track_limit();
-			}
-
-			fs.mkdir(ALIAS_DIR);
-			fs.writefile(APP_CFG_PATH, content);
-			if (!fs.access(APP_CFG_PATH))
-				return { ok: false, error: "write_failed" };
-
-			let cur = uci.cursor();
-			cur.load("wifiroam");
-			if (cur.get("wifiroam", "appctl") == null)
-				cur.set("wifiroam", "appctl", "appctl");
-			cur.set("wifiroam", "appctl", "track_limit", "" + tl);
-			cur.commit("wifiroam");
-
-			app_cfg_apply(parsed, tl);
-			APP_CFG_META.source = APP_CFG_PATH;
-			// 应用库变化后，DNS 预热缓存需要按新应用域名重建
-			state._warm_list = null;
-			state._warm_i = 0;
-			state.appctl.devices = appctl_read_devices();
-			if (state.appctl.enabled) {
-				appctl_apply_rules();
-				appctl_dpi_daemon("reload");
-			}
-			if (appctl_dnsmasq_sync(state.appctl.enabled))
-				dnsmasq_restart_async();
-			if (state.appctl.enabled)
-				appctl_warm_burst();
-			return { ok: true, apps: length(APP_DEFS), cats: length(APP_CATS),
-			         tracked: length(APP_TRACKED), track_limit: tl,
-			         version: parsed.version ?? "" };
 		},
 	},
 };
@@ -6948,17 +5378,8 @@ apply_role_change = function() {
 	let role = state.cfg.role;
 	detect_self();
 	if (role == "cap") {
-		appctl_load();
 		ban_reload_enabled();
 		roam_default_init();
-	} else {
-		// 退出 CAP 时清掉应用管控的 nft 集合、DPI 进程和 dnsmasq
-		// 的 nftset 引用，避免残留规则继续生效
-		let dirty = appctl_dnsmasq_sync(false);
-		appctl_table_remove();
-		appctl_hw_suspend(false);
-		if (dirty)
-			dnsmasq_restart_async();
 	}
 	reconfigure();
 	pair_firewall_sync();
@@ -7550,6 +5971,54 @@ roam_default_init = function() {
 	log(sprintf("roam defaults enabled for %d SSID(s)", length(ssids)));
 };
 
+// 旧版本（<= r8）应用统计/管控的升级清理：删除内核里的 nft 表、dnsmasq
+// 的 ipset 段与 UCI 残留，并恢复被旧版本挂起的硬件加速与 NSS ECM。
+// 全部操作幂等，没有残留时不会产生任何动作。
+function legacy_appctl_cleanup() {
+	let dhcp = uci.cursor();
+	dhcp.load("dhcp");
+	let ipsets = [];
+	for (let sid, sec in dhcp.get_all("dhcp") ?? {})
+		if (sec[".type"] == "ipset" && substr(sid, 0, 9) == "wifiroam_")
+			push(ipsets, sid);
+	if (length(ipsets)) {
+		for (let sid in ipsets) dhcp.delete("dhcp", sid);
+		dhcp.commit("dhcp");
+		cmd_output("( /etc/init.d/dnsmasq restart >/dev/null 2>&1 ) &");
+	}
+
+	let cur = uci.cursor();
+	cur.load("wifiroam");
+	let restore_hw = cur.get("wifiroam", "appctl", "hw_suspended") == "1";
+	let restore_ecm = cur.get("wifiroam", "appctl", "ecm_suspended") == "1";
+	let stale = [];
+	for (let sid, sec in cur.get_all("wifiroam") ?? {})
+		if (sec[".type"] == "appdev" || sec[".type"] == "appctl")
+			push(stale, sid);
+
+	// 先恢复运行态再删除标记；命令失败时标记仍在，下次启动会重试
+	if (restore_hw) {
+		let fw = uci.cursor();
+		fw.load("firewall");
+		if (fw.get("firewall", "@defaults[0]") != null) {
+			fw.set("firewall", "@defaults[0]", "flow_offloading_hw", "1");
+			fw.commit("firewall");
+			cmd_output("( /etc/init.d/firewall reload >/dev/null 2>&1 ) &");
+		}
+	}
+	if (restore_ecm && fs.access("/etc/init.d/qca-nss-ecm"))
+		cmd_output("( /etc/init.d/qca-nss-ecm start >/dev/null 2>&1 ) &");
+
+	for (let sid in stale) cur.delete("wifiroam", sid);
+	if (length(stale)) cur.commit("wifiroam");
+
+	cmd_output("nft delete table inet wifiroam 2>/dev/null");
+	for (let f in [ "appstats.json", "feature.cfg", "nft_schema" ]) {
+		let path = ALIAS_DIR + "/" + f;
+		if (fs.access(path)) fs.unlink(path);
+	}
+}
+
 function main() {
 	srand(time());
 	uloop.init();
@@ -7561,6 +6030,7 @@ function main() {
 	}
 
 	load_config();
+	legacy_appctl_cleanup();
 	alias_load();
 	revoked_load();
 	devlist_load();
@@ -7570,10 +6040,6 @@ function main() {
 	if (state.cfg.role == "sap")
 		uloop.timer(5000, sap_relay_ensure);
 	pair_firewall_sync();
-	// 应用识别库来自 feature.cfg，必须在 appctl_load 前加载
-	app_cfg_load();
-	// 建规则要用到本机接口/网桥信息，必须放在 detect_self 之后
-	appctl_load();
 	ban_load();
 	ensure_token();
 	// 首次启用插件：按默认设置开启漫游（自动选中本机 SSID）
@@ -7592,12 +6058,6 @@ function main() {
 	uloop.interval(TICK_INTERVAL, steer_tick);
 	uloop.interval(TICK_INTERVAL, pin_tick);
 	uloop.interval(TICK_INTERVAL, guest_tick);
-	uloop.interval(TICK_INTERVAL, appctl_tick);
-	// DPI 识别结果 2 秒消费一次，让新连接尽快进入应用集合
-	uloop.interval(2000, function() {
-		if (state.cfg.role == "cap" && state.appctl.enabled)
-			appctl_dpi_recognized_consume();
-	});
 	uloop.interval(TICK_INTERVAL, ban_tick);
 	uloop.interval(TICK_INTERVAL, devlist_tick);
 	uloop.interval(TICK_INTERVAL, device_group_refresh);

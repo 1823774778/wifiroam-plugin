@@ -127,8 +127,7 @@ jobs:
         working-directory: sdk
         run: |
           ./scripts/feeds install -a -p luci
-          ./scripts/feeds install ucode libmnl libnfnetlink
-          ./scripts/feeds install libnetfilter-queue
+          ./scripts/feeds install ucode
 
       - name: Select packages
         working-directory: sdk
@@ -157,9 +156,6 @@ jobs:
             }
           }
           : > build.log
-          build package/feeds/base/libmnl/compile
-          build package/feeds/base/libnfnetlink/compile
-          build package/feeds/packages/libnetfilter-queue/compile
           build package/feeds/base/ucode/compile
           build package/wifiroam/compile
           build package/feeds/luci/luci-app-wifiroam/compile

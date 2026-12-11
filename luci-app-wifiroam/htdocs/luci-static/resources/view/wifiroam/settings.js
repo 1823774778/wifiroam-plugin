@@ -582,7 +582,6 @@ return view.extend({
         var self = this;
         var off = this.offload || {};
         var isCap = this.isCap();
-        var paused = isCap && !!off.paused;
         var now = E(
             'span',
             { class: 'wr-hint' },
@@ -622,13 +621,11 @@ return view.extend({
             type: 'checkbox',
             class: 'wr-switch-input',
             change: function (ev) {
-                if (!isCap || paused) {
+                if (!isCap) {
                     ev.target.checked = !ev.target.checked;
                     wr.notify(
                         'warning',
-                        paused
-                            ? _('App control is on; hardware acceleration stays paused.')
-                            : _('Hardware acceleration is controlled by the main AP.'),
+                        _('Hardware acceleration is controlled by the main AP.'),
                     );
                     return;
                 }
@@ -663,8 +660,8 @@ return view.extend({
                     });
             },
         });
-        cb.checked = paused ? false : !!off.enabled;
-        cb.disabled = !isCap || paused;
+        cb.checked = !!off.enabled;
+        cb.disabled = !isCap;
         return E('div', { class: 'cbi-section' }, [
             E('h3', {}, _('Hardware Acceleration (flow offloading)')),
             E('div', { class: 'wr-form-row' }, [
@@ -673,15 +670,13 @@ return view.extend({
                     'div',
                     { class: 'wr-hint' },
                     _(
-                        'When enabled, established connections bypass the firewall rules used for app detection, so app usage statistics and per-app access control may be incomplete. Turn it off if app detection matters more than forwarding throughput.',
+                        'Offloads established connections to the flowtable for higher forwarding throughput. Turn it off if some traffic cannot be handled correctly.',
                     ),
                 ),
                 E('div', { class: 'wr-hint' }, [
-                    paused
-                        ? _('Paused by app control to keep usage statistics complete.')
-                        : isCap
-                          ? _('Applies to all paired APs.')
-                          : _('Hardware acceleration is controlled by the main AP.'),
+                    isCap
+                        ? _('Applies to all paired APs.')
+                        : _('Hardware acceleration is controlled by the main AP.'),
                     ' ',
                     now,
                 ]),

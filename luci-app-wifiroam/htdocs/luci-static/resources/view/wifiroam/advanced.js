@@ -23,7 +23,6 @@ return view.extend({
         return Promise.all([
             wr.safeCall('get_roam'),
             wr.safeCall('status'),
-            wr.safeCall('appctl_status'),
         ]);
     },
     hydrate: function () {
@@ -622,209 +621,10 @@ return view.extend({
             self.renderBackhaulApply();
         });
     },
-    // ---- App recognition & statistics ----
-    renderAppctlPanel: function (isCap) {
-        var self = this;
-        var ac = this.appctl || {};
-        var cfg = ac.cfg || {};
-        var canSave = isCap && ac.ok;
-        var usable = canSave && ac.enabled === true;
-        var cb = E('input', { type: 'checkbox', class: 'wr-switch-input' });
-        cb.checked = ac.enhanced === true;
-        var stCb = E('input', { type: 'checkbox', class: 'wr-switch-input' });
-        stCb.checked = ac.strict === true;
-        var tl = E('input', {
-            type: 'number',
-            class: 'cbi-input-text',
-            min: '16',
-            max: '512',
-            style: 'width:7em',
-        });
-        tl.value = cfg.track_limit || ac.track_limit || 128;
-        var cfgFile = E('input', { type: 'file', accept: '.cfg,.txt' });
-        var cfgHint = E(
-            'div',
-            { class: 'wr-hint' },
-            _('cfg: %d apps, %d tracked').format(cfg.apps || 0, cfg.tracked || 0),
-        );
-        var imp = E(
-            'button',
-            {
-                class: 'btn cbi-button',
-                click: function () {
-                    var f = cfgFile.files && cfgFile.files[0];
-                    if (!f) {
-                        wr.notify('danger', _('Select a cfg file first'));
-                        return;
-                    }
-                    if (f.size > 4 * 1024 * 1024) {
-                        wr.notify('danger', _('cfg file is too large'));
-                        return;
-                    }
-                    var reader = new FileReader();
-                    reader.onload = function () {
-                        wr.setBusy(imp, true, _('Importing...'));
-                        wr.call('set_app_cfg', {
-                            content: reader.result,
-                            track_limit: tl.value,
-                        })
-                            .then(function (res) {
-                                wr.setBusy(imp, false);
-                                if (!res || !res.ok) {
-                                    wr.notify(
-                                        'danger',
-                                        _('Failed') +
-                                            ': ' +
-                                            ((res && res.error) || 'unknown'),
-                                    );
-                                    return;
-                                }
-                                ac.cfg = ac.cfg || {};
-                                ac.cfg.apps = res.apps;
-                                ac.cfg.tracked = res.tracked;
-                                ac.cfg.track_limit = res.track_limit;
-                                ac.cfg.version = res.version;
-                                ac.tracked = res.tracked;
-                                ac.track_limit = res.track_limit;
-                                tl.value = res.track_limit;
-                                cfgHint.textContent = _(
-                                    'cfg: %d apps, %d tracked',
-                                ).format(res.apps, res.tracked);
-                                wr.notify('success', _('App database imported'));
-                            })
-                            .catch(function () {
-                                wr.setBusy(imp, false);
-                                wr.notify(
-                                    'danger',
-                                    _('Failed') + ': ' + _('request rejected'),
-                                );
-                            });
-                    };
-                    reader.readAsText(f);
-                },
-            },
-            _('Import cfg'),
-        );
-        var btn = E(
-            'button',
-            {
-                class: 'btn cbi-button-positive',
-                click: function () {
-                    wr.setBusy(btn, true, _('Applying...'));
-                    wr.call('set_appctl', {
-                        enabled: ac.enabled,
-                        enhanced: cb.checked,
-                        strict: stCb.checked ? '1' : '0',
-                        track_limit: tl.value,
-                    })
-                        .then(function (res) {
-                            wr.setBusy(btn, false);
-                            if (!res || !res.ok) {
-                                wr.notify(
-                                    'danger',
-                                    _('Failed') + ': ' + ((res && res.error) || 'unknown'),
-                                );
-                                return;
-                            }
-                            ac.enhanced = res.enhanced === true;
-                            ac.strict = res.strict === true;
-                            ac.tracked = res.tracked;
-                            ac.track_limit = res.track_limit;
-                            tl.value = res.track_limit;
-                            if (ac.cfg) {
-                                ac.cfg.tracked = res.tracked;
-                                ac.cfg.track_limit = res.track_limit;
-                            }
-                            wr.notify(
-                                'success',
-                                cb.checked
-                                    ? _(
-                                          'Precise mode enabled. Hardware flow offload was suspended to keep counters complete.',
-                                      )
-                                    : _('Precise mode disabled. Reverted to the lenient mode.'),
-                            );
-                        })
-                        .catch(function () {
-                            wr.setBusy(btn, false);
-                            wr.notify('danger', _('Failed') + ': ' + _('request rejected'));
-                        });
-                },
-            },
-            _('Save'),
-        );
-        var kids = [
-            E('h3', {}, _('App Recognition & Statistics')),
-            E('div', { class: 'wr-form-row' }, [
-                E('label', {}, [cb, ' ', _('Precise mode (recommended)')]),
-                E(
-                    'div',
-                    { class: 'wr-hint' },
-                    _(
-                        'Locks DNS egress to this router so apps cannot bypass recognition via built-in HTTPDNS/DoH/DoT; ' +
-                            'counts usage time only when a window has real traffic (idle keep-alives ignored); ' +
-                            'expires DNS-to-app mapping in 30 minutes to avoid stale CDN attribution; ' +
-                            'suspends hardware flow offload while enabled so traffic counters stay complete (restored on disable).',
-                    ),
-                ),
-            ]),
-            E('div', { class: 'wr-form-row' }, [
-                E('label', {}, [stCb, ' ', _('Strict enforcement')]),
-                E(
-                    'div',
-                    { class: 'wr-hint' },
-                    _(
-                        'For devices with blocked apps: drop QUIC (UDP 443) to force TCP/TLS fallback, ' +
-                            'block DNS queries that bypass this router, and block well-known DoH providers. ' +
-                            'Improves blocking accuracy at the cost of stricter traffic handling.',
-                    ),
-                ),
-            ]),
-            E('div', { class: 'wr-form-row' }, [
-                E('label', {}, _('App database (feature.cfg)')),
-                E('div', {}, [cfgFile, ' ', imp]),
-                cfgHint,
-            ]),
-            E('div', { class: 'wr-form-row' }, [
-                E('label', {}, _('App tracking limit')),
-                E('div', {}, [
-                    tl,
-                    E(
-                        'span',
-                        { class: 'wr-hint' },
-                        _('Common apps are tracked first; 16-512.'),
-                    ),
-                ]),
-            ]),
-            canSave ? E('div', {}, [btn]) : '',
-        ];
-        if (!usable) {
-            cb.disabled = true;
-            stCb.disabled = true;
-            kids.splice(
-                1,
-                0,
-                E(
-                    'div',
-                    { class: 'wr-hint' },
-                    !isCap
-                        ? _('App recognition can only be configured on the main AP.')
-                        : _('Enable "App Usage & Access Control" on the App Statistics page first.'),
-                ),
-            );
-        }
-        if (!canSave) {
-            cfgFile.disabled = true;
-            imp.disabled = true;
-            tl.disabled = true;
-            btn.disabled = true;
-        }
-        return E('div', { class: 'cbi-section' }, kids);
-    },
     // ---- Page entry point ----
     render: function (data) {
         this.cfg = data[0];
         this.st = data[1] || {};
-        this.appctl = data[2] || null;
         var isCap = this.st.role === 'cap';
         window.setTimeout(L.bind(this.hydrate, this), 0);
         if (!this.cfg) {
@@ -1027,7 +827,6 @@ return view.extend({
                     E('div', { id: 'wr-apply' }, this.renderApplyResults(this.st.last_apply)),
                 ]),
                 E('div', { class: 'wr-col' }, [
-                    this.renderAppctlPanel(isCap),
                     E(
                         'div',
                         { id: 'wr-bh' },

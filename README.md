@@ -13,7 +13,6 @@
 - **漫游配置一致性校验**：CAP 下发配置时携带版本号和内容签名，SAP 回报本地实际生效的 k/v/r 状态；配置未确认或版本不一致时在页面明确提示。
 - **无线回程（Backhaul）**：默认使用 relayd 中继（主 AP 创建隐藏回程 SSID，子 AP 以客户端方式接入并由 relayd 做二层中继）；WDS/802.11s 保留为手动模式；子 AP 检测到有线连通时自动暂停无线回程，避免二层环路。
 - **访客网络**：每台 AP 建立独立访客子网、DHCP 和防火墙隔离区，支持开放/加密、按终端下行限速、允许访问内网的开关以及仅在规定时段开放。
-- **应用识别与访问控制**：应用库不再硬编码，默认读取随包安装的 `feature.cfg`（openappfilter 格式，内置 2000+ 应用、11 个分类），也可在 **高级设置 → 应用识别与统计** 中导入自定义 cfg；通过 dnsmasq 域名解析 + nftables 集合，以及 `wifiroam-dpi`（NFQUEUE + TLS/QUIC SNI + cfg 字节特征）在连接首包识别应用；开启应用管控后自动把终端 DNS 重定向到本机，避免私有 DNS 绕过识别。为避免规则膨胀，只为常用应用（默认前 128 个，可在 16–512 间调整）建立逐应用统计，全部应用仍可查看和封禁；支持按终端统计应用使用时长和按应用封禁，以及精准模式与严格模式。独立「应用统计」页面提供应用/设备排行、今日/昨日/7 天视图、按设备应用管控、快速封禁/放行和 CSV 导出。
 - **统一 Wi-Fi 设置**：在主 AP 上统一修改 2.4G/5G 的 SSID 与密码，自动同步到所有成员 AP，支持多频段合一。
 - **硬件加速开关**：由主路由统一控制，子路由只读不可操作；下发后显示各 AP 的最近应用结果。
 - **终端管理**：终端列表与详情、设备历史、自定义名称/图标/备注、随机 MAC 自动归组与手动拆分、固定 AP（pin）、Wake-on-LAN 唤醒、有线/无线归属和跨 AP 漫游事件日志。
@@ -62,7 +61,6 @@ flowchart LR
 - **发现与心跳**：各设备每 5 秒发送一次 UDP 广播（端口 50607），携带网络 token 摘要用于隔离不同网络；30 秒无心跳判定离线。
 - **控制通道**：SAP 主动连接 CAP 的 TCP 50608，使用 `sha256(token + nonce)` 完成认证，之后通过该长连接上报终端、配置状态并接收下发指令。
 - **配置落地**：CAP 负责生成漫游/Wi-Fi/访客/回程配置并推送给所有 SAP；SAP 将配置写入 UCI 并重载无线，随后回报签名供 CAP 校验。
-- **应用识别**：dnsmasq 将命中域名的 IP 写入 nftables 集合，nft 规则按 `(终端 MAC, 应用 IP 集合)` 统计上下行流量并拦截；对无法通过 DNS 覆盖的直连流量，由 `wifiroam-dpi` 解析 TLS ClientHello / QUIC Initial 中的 SNI 后丢包。
 
 ## 目录结构
 
@@ -78,11 +76,9 @@ flowchart LR
 └── wifiroam/                       # 后台守护进程包
     ├── Makefile
     ├── files/
-    │   ├── wifiroamd.uc            # 主守护进程（发现、拓扑、漫游、访客、应用管控、断网）
+    │   ├── wifiroamd.uc            # 主守护进程（发现、拓扑、漫游、访客、断网）
     │   ├── wifiroam.init           # procd 启动脚本
     │   └── wifiroam.config         # 默认 UCI 配置
-    └── src/
-        └── wifiroam-dpi.c          # NFQUEUE DPI 辅助进程（TLS/QUIC SNI）
 ```
 
 ## 编译
@@ -135,7 +131,7 @@ make package/luci-app-wifiroam/compile V=s
 
 | 包名 | 内容 |
 | --- | --- |
-| `wifiroam` | 守护进程、DPI 辅助进程、init 脚本、默认配置 |
+| `wifiroam` | 守护进程、init 脚本、默认配置 |
 | `luci-app-wifiroam` | LuCI 拓扑、终端、设置与高级设置页面 |
 | `luci-i18n-wifiroam-zh-cn` | 简体中文翻译 |
 | `ucode-mod-socket` | ucode socket 模块（部分固件源未提供，需要随包安装） |
@@ -149,9 +145,7 @@ make package/luci-app-wifiroam/compile V=s
 3. 其他设备刷入同一固件并接入同一 LAN，在 **组网 → 网络管理 → 高级设置 → 成员 AP** 中发现并配对；子 AP 亦可通过配对请求自动切换为 SAP。
 4. 在 **组网 → 网络管理 → 高级设置** 中选择需要启用漫游的 SSID，设置 FT 模式、FT over DS、802.11k/v 和 RSSI 引导阈值，保存并下发。
 5. 在 **终端设备** 页查看设备历史、设置别名/分组/固定 AP、远程唤醒或配置定时断网。
-6. 在 **组网 → 网络管理 → 应用统计** 页查看概览、应用排行和设备排行；底部设备以圆角胶囊卡片展示当前应用与用量，并提供应用分类占比环图、近 7 天趋势和统一的定时断网管理（全局或选择多台设备）。点击任一设备会弹窗显示详细上网统计（在线时长、上下行总流量、近 7 天图表）、应用使用与封禁操作，支持分页浏览、时间范围切换和 CSV 导出。
-7. 在 **组网 → 网络管理 → 高级设置 → 应用识别与统计** 中可导入新的 `feature.cfg` 应用库，并调整逐应用统计的跟踪上限（默认 128，范围 16–512）；保存或导入后立即生效。
-8. 在 **组网 → 网络管理 → 无线设置** 中统一修改主网络与访客网络，在 **拓扑** 页查看终端归属和信号。
+6. 在 **组网 → 网络管理 → 无线设置** 中统一修改主网络与访客网络，在 **拓扑** 页查看终端归属和信号。
 
 从 Release 下载对应目标平台的 `wifiroam-<目标>.zip`，解压后得到四个安装包，在解压目录执行：
 
@@ -164,7 +158,7 @@ opkg install ./*ucode-mod-socket*.ipk ./*wifiroam*.ipk
 apk add --allow-untrusted ./*ucode-mod-socket*.apk ./*wifiroam*.apk
 ```
 
-> `wifiroam` 依赖官方源中的 `libnetfilter-queue`、`libmnl`、`libnfnetlink`，DPI 功能另需 `kmod-nfnetlink-queue`（设备已有则无需安装）；请先执行 `opkg update` / `apk update` 并确保官方软件源可用。GitHub Actions 产出的 apk 使用 SDK 临时密钥签名，设备默认不信任，必须加 `--allow-untrusted` 或先将 SDK 公钥加入 `/etc/apk/keys`。
+> GitHub Actions 产出的 apk 使用 SDK 临时密钥签名，设备默认不信任，必须加 `--allow-untrusted` 或先将 SDK 公钥加入 `/etc/apk/keys`。
 
 > 建议 AP 之间使用有线回程；使用无线回程时请确保回程信道干扰可控，子 AP 检测到有线连通后会自动停用无线上行。
 
@@ -172,7 +166,6 @@ apk add --allow-untrusted ./*ucode-mod-socket*.apk ./*wifiroam*.apk
 
 - OpenWrt 24.10（opkg/ipk）或 25.12（apk）及以上
 - `ucode` 及 `ucode-mod-ubus`、`ucode-mod-uloop`、`ucode-mod-socket`、`ucode-mod-fs`、`ucode-mod-uci`、`ucode-mod-digest`
-- `libnetfilter-queue`、`libmnl`、`libnfnetlink`（DPI 进程）；DPI 功能还需要 `kmod-nfnetlink-queue`（可选）
 - `relayd`（无线回程中继；已作为 wifiroam 依赖自动安装）
 - `wpad`（需包含 802.11r/802.11k/802.11v 支持）
 - LuCI（JS 视图模式）
@@ -181,11 +174,9 @@ apk add --allow-untrusted ./*ucode-mod-socket*.apk ./*wifiroam*.apk
 
 | 路径 | 说明 |
 | --- | --- |
-| `/etc/config/wifiroam` | 守护进程 UCI 配置（角色、token、漫游、回程、访客、应用管控、断网规则） |
+| `/etc/config/wifiroam` | 守护进程 UCI 配置（角色、token、漫游、回程、访客、断网规则） |
 | `/etc/wifiroam/aliases.json` | 终端别名、设备分组、固定 AP 记录 |
 | `/etc/wifiroam/devices.json` | 终端历史（首次发现、最后在线/离线、归属 AP） |
-| `/etc/wifiroam/appstats.json` | 应用使用时长与流量统计 |
-| `/tmp/wifiroam/dpi_blocklist` | 应用管控下发给 DPI 进程的封禁表 |
 | ubus 对象 `wifiroam` | 提供 `status`、`topology`、`device_history`、`pair`、`wake`、`set_roam`、`ban_set` 等管理接口 |
 
 ## 主要 ubus 接口
@@ -196,13 +187,11 @@ apk add --allow-untrusted ./*ucode-mod-socket*.apk ./*wifiroam*.apk
 | `discover` / `pair` / `unpair` / `set_role` | AP 发现、配对、解除配对与角色设置 |
 | `get_roam` / `set_roam` / `precheck` | 漫游配置、下发与开网前检查 |
 | `set_alias` / `set_pin` / `ungroup_device` / `wake` | 终端别名、固定 AP、拆分设备组、Wake-on-LAN |
-| `appctl_status` / `set_appctl` / `set_app_policy` / `set_app_cfg` | 应用统计、应用管控开关、按终端策略与应用库 cfg 导入 |
 | `ban_list` / `set_ban` / `ban_set` / `ban_del` | 定时断网规则与总开关 |
 | `get_wifi` / `set_wifi` / `get_guest` / `set_guest` / `get_backhaul` / `set_backhaul` | Wi-Fi、访客网络与无线回程配置 |
 
 ## 说明与限制
 
-- 应用识别基于 DNS 与 SNI，加密 DNS（DoH/DoT）或私有协议可能绕过识别；开启应用管控时会暂停硬件 flow offloading 以保证计数完整。
 - 访客网络每台 AP 使用独立 `172.16.10.0/24` 子网，跨 AP 漫游时访客会重新获取地址。
 - 本插件面向家庭/小型办公多 AP 场景，规模化部署前建议先在目标机型上验证无线驱动对 802.11k/v/r 的支持情况。
 

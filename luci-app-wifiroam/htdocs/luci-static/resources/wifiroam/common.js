@@ -85,7 +85,7 @@ return baseclass.extend({
             href: L.resource('wifiroam/wifiroam.css') + '?v=' + this.CSS_VER,
         });
     },
-    CSS_VER: '20261210n',
+    CSS_VER: '20261211a',
     reloadWhenReady: reloadWhenReady,
     // ubus: every daemon call goes through here (object 'wifiroam').
     call: function (method, args) {
@@ -297,7 +297,7 @@ return baseclass.extend({
         var el = E('div', { class: 'wr-sched' }, [
             E('div', { class: 'wr-sched-head' }, [
                 E('b', {}, _('Internet Schedule')),
-                E('label', { class: 'wr-appctl-switch' }, [enableCb, ' ' + _('Enable')]),
+                E('label', { class: 'wr-sched-switch' }, [enableCb, ' ' + _('Enable')]),
             ]),
             devSel
                 ? E('div', { class: 'wr-sched-row' }, [E('label', {}, _('Device')), devSel])

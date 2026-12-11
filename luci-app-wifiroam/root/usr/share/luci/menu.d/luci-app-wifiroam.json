@@ -53,19 +53,6 @@
       ]
     }
   },
-  "admin/mesh/management/apps": {
-    "title": "App Statistics",
-    "order": 25,
-    "action": {
-      "type": "view",
-      "path": "wifiroam/apps"
-    },
-    "depends": {
-      "acl": [
-        "luci-app-wifiroam"
-      ]
-    }
-  },
   "admin/mesh/management/clients": {
     "title": "Clients",
     "order": 30,
