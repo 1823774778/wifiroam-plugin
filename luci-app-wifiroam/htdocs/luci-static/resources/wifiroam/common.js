@@ -85,7 +85,7 @@ return baseclass.extend({
             href: L.resource('wifiroam/wifiroam.css') + '?v=' + this.CSS_VER,
         });
     },
-    CSS_VER: '20261210j',
+    CSS_VER: '20261210k',
     reloadWhenReady: reloadWhenReady,
     // ubus: every daemon call goes through here (object 'wifiroam').
     call: function (method, args) {
