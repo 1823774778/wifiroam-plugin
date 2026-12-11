@@ -2,7 +2,9 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=wifiroam
 PKG_VERSION:=0.1.0
-PKG_RELEASE:=80
+# 发布号与 luci-app-wifiroam / 中文语言包共用，统一从 1 开始；
+# 用 scripts/bump-release.sh 同步递增这三个包。
+PKG_RELEASE:=1
 PKG_LICENSE:=GPL-2.0-or-later
 
 include $(INCLUDE_DIR)/package.mk
