@@ -2298,13 +2298,17 @@ input.wr-switch-input:checked {
     color: var(--wr-muted);
 }
 .wr-apps-time-empty {
+    background: var(--wr-bg-soft);
+    border: 1px dashed var(--wr-border);
+    border-radius: 8px;
     color: var(--wr-muted);
     font-size: 0.82em;
-    padding: 0.4em 0;
+    padding: 0.85em;
+    text-align: center;
 }
 .wr-apps-time-body {
     display: grid;
-    gap: 1em;
+    gap: 0.85em;
     grid-template-columns: minmax(0, 1fr);
 }
 .wr-apps-time-editor,
@@ -2314,9 +2318,9 @@ input.wr-switch-input:checked {
 .wr-apps-time-editor .wr-sched-row {
     align-items: center;
     display: grid;
-    gap: 0.5em 0.7em;
-    grid-template-columns: 5.5em minmax(0, 1fr);
-    margin-bottom: 0.55em;
+    gap: 0.5em 0.8em;
+    grid-template-columns: 6.2em minmax(0, 1fr);
+    margin-bottom: 0.6em;
 }
 .wr-apps-time-editor .wr-sched-row > label {
     color: var(--wr-muted);
@@ -2327,21 +2331,38 @@ input.wr-switch-input:checked {
     align-items: center;
     display: flex;
     flex-wrap: wrap;
-    gap: 0.45em;
+    gap: 0.5em;
+}
+.wr-apps-time-range > span {
+    color: var(--wr-muted);
 }
 .wr-apps-time-range input[type='time'] {
-    flex: 1 1 8em;
+    flex: 0 0 auto;
+    max-width: 100%;
     min-width: 0;
+    width: 8.6em;
 }
-.wr-apps-scope-tabs {
-    margin-bottom: 0.55em;
+.wr-apps-time-editor .wr-apps-scope-tabs {
+    display: flex;
+    margin-bottom: 0.75em;
+    width: 100%;
+}
+.wr-apps-time-editor .wr-apps-scope-tabs .wr-tab {
+    flex: 1 1 0;
+    text-align: center;
 }
 .wr-apps-sel-row {
-    align-items: flex-start;
+    align-items: center;
+    background: var(--wr-bg-soft);
+    border: 1px solid var(--wr-border);
+    border-radius: 8px;
     display: flex;
-    flex-wrap: wrap;
-    gap: 0.5em;
-    margin-bottom: 0.55em;
+    gap: 0.6em;
+    margin-bottom: 0.7em;
+    padding: 0.45em 0.55em;
+}
+.wr-apps-sel-row .btn {
+    flex: none;
 }
 .wr-apps-sel-chips {
     display: flex;
@@ -2379,18 +2400,30 @@ input.wr-switch-input:checked {
     display: flex;
     flex-wrap: wrap;
     gap: 0.6em;
-    margin-top: 0.4em;
+    margin-top: 0.35em;
+}
+.wr-apps-time-rules {
+    border-top: 1px solid var(--wr-border);
+    padding-top: 0.85em;
 }
 .wr-apps-time-rules-head {
     align-items: center;
     display: flex;
     justify-content: space-between;
-    margin-bottom: 0.45em;
+    margin-bottom: 0.55em;
 }
 .wr-apps-time-rules-head h4 {
     color: var(--wr-text-strong);
     font-size: 0.9em;
     margin: 0;
+}
+.wr-apps-time-foot {
+    border-top: 1px solid var(--wr-border);
+    color: var(--wr-muted);
+    font-size: 0.78em;
+    line-height: 1.6;
+    margin-top: 0.9em;
+    padding-top: 0.6em;
 }
 .wr-apps-time-actions {
     display: flex;
