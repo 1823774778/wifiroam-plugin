@@ -937,6 +937,8 @@ function wifi_summary() {
 	cur.foreach("wireless", "wifi-iface", function(s) {
 		if (s.mode && s.mode != "ap") return;
 		if (s.wifiroam_guest == "1") return;   // 访客网络有独立面板，不参与多频合一判断
+		// 无线回程的隐藏 AP 由回程配置单独管理，不算前台网络
+		if (s[".name"] == BACKHAUL_SECTION) return;
 		let ssid = s.ssid ?? "";
 		let key = s.key ?? "";
 		push(ifaces, {
@@ -969,6 +971,26 @@ function apply_wifi_local(ssids) {
 	cur.foreach("wireless", "wifi-iface", function(s) {
 		if (s.mode && s.mode != "ap") return;
 		if (s.wifiroam_guest == "1") return;   // 访客口由访客面板单独管理
+		// 回程隐藏 AP 的 SSID/密码属于回程配置，跟前台改名解耦；
+		// 之前它被当作普通 AP 口一起改掉，子 AP 就再也找不到回程 SSID。
+		// 顺手按当前回程配置修复一次已被改坏的值（无需再保存回程）。
+		if (s[".name"] == BACKHAUL_SECTION) {
+			let bh = current_backhaul_cfg();
+			if (!bh.enabled ||
+			    (bh.active_mode != "wds" && bh.active_mode != "relayd"))
+				return;
+			// 回程为开放网络（无口令）时不比较 key，否则每次保存都会误判为
+			// 不一致并触发一次多余的无线重启
+			let key_bad = bh.key != "" && (s.key ?? "") != bh.key;
+			if ((s.ssid ?? "") != bh.ssid || key_bad) {
+				cur.set("wireless", s[".name"], "ssid", bh.ssid);
+				if (bh.key != "") cur.set("wireless", s[".name"], "key", bh.key);
+				n++;
+			}
+			if ((s.hidden ?? "0") != "1")
+				cur.set("wireless", s[".name"], "hidden", "1");
+			return;
+		}
 		let band = cur.get("wireless", s.device, "band") ?? "?";
 		let want = null;
 		for (let it in ssids)
@@ -2817,6 +2839,8 @@ function apply_roam_local(roam, members) {
 	cur.foreach("wireless", "wifi-iface", function(s) {
 		if (s.mode && s.mode != "ap") return;
 		if (s.wifiroam_guest == "1") return;
+		// 回程隐藏 AP 不参与漫游：它的 SSID/加密由回程配置决定
+		if (s[".name"] == BACKHAUL_SECTION) return;
 		let sid = s[".name"];
 		let in_group = roam.enabled && index(roam.ssids ?? [], s.ssid) >= 0;
 
@@ -5106,6 +5130,8 @@ let api_obj = {
 			cur0.foreach("wireless", "wifi-iface", function(s) {
 				if (s.mode && s.mode != "ap") return;
 				if (s.wifiroam_guest == "1") return;
+				// 回程隐藏 AP 的口令与前台无关，不能拿来补全前台密码
+				if (s[".name"] == BACKHAUL_SECTION) return;
 				let band = cur0.get("wireless", s.device, "band") ?? "?";
 				if (cur_key[band] == null) cur_key[band] = s.key ?? "";
 			});
