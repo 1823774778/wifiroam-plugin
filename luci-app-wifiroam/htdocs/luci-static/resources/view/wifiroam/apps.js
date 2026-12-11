@@ -1166,17 +1166,14 @@ return view.extend({
         var timeOn = E('input', { type: 'time', value: rule ? rule.timeon : '22:00' });
         var timeOff = E('input', { type: 'time', value: rule ? rule.timeoff : '07:00' });
         var wd = wr.weekdayPicker(schedDays(rule));
-        var saveBtn = E(
-            'button',
-            {
-                class: 'btn cbi-button-positive',
-                disabled: !ok,
-                click: function () {
-                    return self.saveSched(timeOn, timeOff, wd, saveBtn);
-                },
+        var saveAttrs = {
+            class: 'btn cbi-button-positive',
+            click: function () {
+                return self.saveSched(timeOn, timeOff, wd, saveBtn);
             },
-            _('Save'),
-        );
+        };
+        if (!ok) saveAttrs.disabled = true;
+        var saveBtn = E('button', saveAttrs, _('Save'));
         var cb = E('input', {
             type: 'checkbox',
             class: 'wr-switch-input',
@@ -2018,20 +2015,17 @@ return view.extend({
         var self = this;
         var out = [];
         function btn(label, target, disabled, active) {
-            return E(
-                'button',
-                {
-                    type: 'button',
-                    class: 'wr-apps-page-btn' + (active ? ' active' : ''),
-                    disabled: disabled,
-                    click: function () {
-                        if (disabled || active) return;
-                        self.modalPage = target;
-                        self.renderModal();
-                    },
+            var attrs = {
+                type: 'button',
+                class: 'wr-apps-page-btn' + (active ? ' active' : ''),
+                click: function () {
+                    if (disabled || active) return;
+                    self.modalPage = target;
+                    self.renderModal();
                 },
-                label,
-            );
+            };
+            if (disabled) attrs.disabled = true;
+            return E('button', attrs, label);
         }
         out.push(btn(_('Previous'), page - 1, page <= 1, false));
         var nums = [];
