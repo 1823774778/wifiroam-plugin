@@ -1930,6 +1930,7 @@ function wifi_ifaces() {
 		if (s.mode && s.mode != "ap") return;
 		if (s.disabled == "1") return;
 		if (s.wifiroam_guest == "1") return;   // 访客口不算主人网络
+		if (s[".name"] == BACKHAUL_SECTION) return; // 无线回程口不在界面展示
 		push(out, {
 			ssid: s.ssid ?? "",
 			encryption: s.encryption ?? "none",
