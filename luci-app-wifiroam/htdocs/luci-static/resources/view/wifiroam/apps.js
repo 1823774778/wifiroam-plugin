@@ -9,7 +9,7 @@
 var SVGNS = 'http://www.w3.org/2000/svg';
 // 与 common.js 的 CSS_VER 保持一致：页面自己带版本号，避免 common.js
 // 被浏览器缓存时仍引用旧样式（新布局会退化成整列堆叠）。
-var APP_CSS_VER = '20261210h';
+var APP_CSS_VER = '20261210i';
 function svgNode(tag, attrs) {
     var n = document.createElementNS(SVGNS, tag);
     Object.keys(attrs || {}).forEach(function (k) {
@@ -53,6 +53,17 @@ var CAT_COLORS = {
     _other: '#90a4ae',
 };
 var CAT_FALLBACK = ['#5c6bc0', '#26a69a', '#ec407a', '#7e57c2', '#66bb6a', '#ffa726', '#42a5f5', '#8d6e63'];
+var ALL_SLOTS = [
+    'overview',
+    'ranking',
+    'control',
+    'active',
+    'deviceRank',
+    'category',
+    'trend',
+    'devices',
+    'time',
+];
 function catColor(key, idx) {
     return CAT_COLORS[key] || CAT_FALLBACK[idx % CAT_FALLBACK.length];
 }
@@ -103,6 +114,7 @@ return view.extend({
     bodyEl: null,
     _searchEl: null,
     _focusSearch: false,
+    _slots: null,
 
     load: function (withApps) {
         return Promise.all([
@@ -307,16 +319,12 @@ return view.extend({
                         _('Failed') + ': ' + ((fail && fail.error) || _('unknown')),
                     );
                 else wr.notify('success', _('Saved'));
-                return self.refresh().then(function () {
-                    self.renderBody();
-                });
+                return self.refresh(['time'], true);
             })
             .catch(function () {
                 wr.setBusy(btn, false);
                 wr.notify('danger', _('Failed') + ': ' + _('request rejected'));
-                return self.refresh().then(function () {
-                    self.renderBody();
-                });
+                return self.refresh(['time'], true);
             });
     },
     deleteSched: function (mac, btn) {
@@ -332,16 +340,12 @@ return view.extend({
                         'danger',
                         _('Failed') + ': ' + ((res && res.error) || _('unknown')),
                     );
-                return self.refresh().then(function () {
-                    self.renderBody();
-                });
+                return self.refresh(['time'], true);
             })
             .catch(function () {
                 wr.setBusy(btn, false);
                 wr.notify('danger', _('Failed') + ': ' + _('request rejected'));
-                return self.refresh().then(function () {
-                    self.renderBody();
-                });
+                return self.refresh(['time'], true);
             });
     },
     closeSchedPicker: function () {
@@ -488,7 +492,7 @@ return view.extend({
                         click: function () {
                             self.schedSel = Object.keys(temp).sort();
                             self.closeSchedPicker();
-                            self.renderBody();
+                            self.updateSlots(['time']);
                         },
                     },
                     _('Confirm'),
@@ -686,9 +690,7 @@ return view.extend({
             })
             .then(function () {
                 self.saving--;
-                return self.refresh().then(function () {
-                    self.renderBody();
-                });
+                return self.refresh(null, true);
             });
     },
     setPolicy: function (mac, app, action, el) {
@@ -706,9 +708,7 @@ return view.extend({
             })
             .then(function () {
                 self.saving--;
-                return self.refresh().then(function () {
-                    self.renderBody();
-                });
+                return self.refresh(null, true);
             });
     },
     bulkPolicy: function (mac, action) {
@@ -752,9 +752,7 @@ return view.extend({
             })
             .then(function () {
                 self.saving--;
-                return self.refresh().then(function () {
-                    self.renderBody();
-                });
+                return self.refresh(null, true);
             });
     },
     exportCsv: function () {
@@ -808,7 +806,7 @@ return view.extend({
         if (box && box.contains(el)) return true;
         return !!(this.modalEl && this.modalEl.contains(el));
     },
-    refresh: function () {
+    refresh: function (parts, force) {
         var seq = ++this.reqSeq;
         return this.load(false).then(
             L.bind(function (res) {
@@ -828,8 +826,12 @@ return view.extend({
                 this.ban = res[2] || null;
                 this.buildNames(this.history);
                 this.buildAppMaps();
-                if (this.saving > 0 || this.hasFocus()) return;
-                this.renderBody();
+                if (!ac || !ac.ok || !Object.keys(ac.stats || {}).length) {
+                    this.renderBody();
+                    return;
+                }
+                if (this.saving > 0 || (!force && this.hasFocus())) return;
+                this.updateSlots(parts || ALL_SLOTS);
             }, this),
         );
     },
@@ -847,9 +849,23 @@ return view.extend({
                     'button',
                     {
                         class: 'wr-tab' + (self.period === t[0] ? ' active' : ''),
-                        click: function () {
+                        click: function (ev) {
                             self.period = t[0];
-                            self.renderBody();
+                            // 先即时切换高亮，再局部刷新数据面板，避免整页重绘造成卡顿
+                            var box = ev && ev.target && ev.target.parentNode;
+                            if (box)
+                                Array.prototype.forEach.call(box.children, function (b) {
+                                    b.classList.toggle('active', b === ev.target);
+                                });
+                            self.updateSlots([
+                                'overview',
+                                'ranking',
+                                'active',
+                                'deviceRank',
+                                'category',
+                                'trend',
+                                'devices',
+                            ]);
                         },
                     },
                     t[1],
@@ -870,9 +886,19 @@ return view.extend({
                     'button',
                     {
                         class: 'wr-tab' + (self.metric === t[0] ? ' active' : ''),
-                        click: function () {
+                        click: function (ev) {
                             self.metric = t[0];
-                            self.renderBody();
+                            var box = ev && ev.target && ev.target.parentNode;
+                            if (box)
+                                Array.prototype.forEach.call(box.children, function (b) {
+                                    b.classList.toggle('active', b === ev.target);
+                                });
+                            self.updateSlots([
+                                'ranking',
+                                'category',
+                                'trend',
+                                'deviceRank',
+                            ]);
                         },
                     },
                     t[1],
@@ -1190,15 +1216,11 @@ return view.extend({
                                 'danger',
                                 _('Failed') + ': ' + ((res && res.error) || _('unknown')),
                             );
-                        return self.refresh().then(function () {
-                            self.renderBody();
-                        });
+                        return self.refresh(['time'], true);
                     })
                     .catch(function () {
                         wr.notify('danger', _('Failed') + ': ' + _('request rejected'));
-                        return self.refresh().then(function () {
-                            self.renderBody();
-                        });
+                        return self.refresh(['time'], true);
                     });
             },
         });
@@ -1213,7 +1235,7 @@ return view.extend({
                     click: function () {
                         if (self.schedScope !== 'global') {
                             self.schedScope = 'global';
-                            self.renderBody();
+                            self.updateSlots(['time']);
                         }
                     },
                 },
@@ -1226,7 +1248,7 @@ return view.extend({
                     class: 'wr-tab' + (scope === 'devices' ? ' active' : ''),
                     click: function () {
                         self.schedScope = 'devices';
-                        self.renderBody();
+                        self.updateSlots(['time']);
                         self.openSchedPicker();
                     },
                 },
@@ -1249,7 +1271,7 @@ return view.extend({
                                 self.schedSel = sel.filter(function (m) {
                                     return m !== mac;
                                 });
-                                self.renderBody();
+                                self.updateSlots(['time']);
                             },
                         },
                         '×',
@@ -1335,7 +1357,7 @@ return view.extend({
                             self.schedScope = 'devices';
                             self.schedSel = [mac];
                         }
-                        self.renderBody();
+                        self.updateSlots(['time']);
                     },
                 },
                 _('Edit'),
@@ -1463,7 +1485,7 @@ return view.extend({
                     class: 'wr-apps-chip' + (this.category ? '' : ' active'),
                     click: function () {
                         self.category = '';
-                        self.renderBody();
+                        self.updateSlots(['ranking', 'devices']);
                     },
                 },
                 _('All categories'),
@@ -1477,7 +1499,7 @@ return view.extend({
                         class: 'wr-apps-chip' + (self.category === c.key ? ' active' : ''),
                         click: function () {
                             self.category = c.key;
-                            self.renderBody();
+                            self.updateSlots(['ranking', 'devices']);
                         },
                     },
                     self.catName(c.key),
@@ -1670,7 +1692,7 @@ return view.extend({
             input: function (ev) {
                 self.search = ev.target.value;
                 self._focusSearch = true;
-                self.renderBody();
+                self.updateSlots(['devices', 'ranking']);
             },
         });
         this._searchEl = search;
@@ -1686,7 +1708,7 @@ return view.extend({
                 class: 'cbi-input-select',
                 change: function (ev) {
                     self.category = ev.target.value;
-                    self.renderBody();
+                    self.updateSlots(['ranking', 'devices']);
                 },
             },
             [E('option', { value: '' }, _('All categories'))].concat(
@@ -1700,7 +1722,7 @@ return view.extend({
             type: 'checkbox',
             change: function (ev) {
                 self.showAllDevices = ev.target.checked;
-                self.renderBody();
+                self.updateSlots(['devices']);
             },
         });
         allCb.checked = !!this.showAllDevices;
@@ -2198,6 +2220,7 @@ return view.extend({
     },
     renderBody: function () {
         if (!this.bodyEl) return;
+        this._slots = null;
         var ac = this.ac;
         if (!ac) {
             this.closeModal();
@@ -2229,31 +2252,75 @@ return view.extend({
             dom.content(this.bodyEl, [this.controlCard(), this.guideCard()]);
             return;
         }
+        this.buildSlots();
+    },
+    buildSlots: function () {
+        var names = [
+            'header',
+            'overview',
+            'ranking',
+            'control',
+            'active',
+            'deviceRank',
+            'category',
+            'trend',
+            'devices',
+            'time',
+        ];
+        var slots = {};
+        names.forEach(function (n) {
+            slots[n] = E('div', { class: 'wr-apps-slot' });
+        });
+        this._slots = slots;
         dom.content(this.bodyEl, [
-            this.pageHeader(),
+            slots.header,
             E('div', { class: 'wr-apps-dashboard' }, [
+                E('div', { class: 'wr-apps-col' }, [slots.overview, slots.ranking]),
                 E('div', { class: 'wr-apps-col' }, [
-                    this.overviewCard(),
-                    this.rankingPanel(),
-                ]),
-                E('div', { class: 'wr-apps-col' }, [
-                    this.controlCard(),
-                    this.activeApps().length ? this.activeAppsPanel() : null,
-                    this.devicesPanel(),
+                    slots.control,
+                    slots.active,
+                    slots.deviceRank,
                 ]),
             ]),
-            E('div', { class: 'wr-apps-insights' }, [
-                this.categoryPanel(),
-                this.trendPanel(),
-            ]),
-            this.devicesGridCard(),
-            this.timeControlPanel(),
+            E('div', { class: 'wr-apps-insights' }, [slots.category, slots.trend]),
+            E('div', { class: 'wr-apps-bottom' }, [slots.devices, slots.time]),
             E(
                 'div',
                 { class: 'wr-appctl-tip' },
                 _('Usage is counted only while app control is enabled.'),
             ),
         ]);
+        this.updateSlots(names);
+    },
+    updateSlots: function (names) {
+        if (!this._slots || !this.bodyEl) return this.renderBody();
+        var map = {
+            header: this.pageHeader,
+            overview: this.overviewCard,
+            ranking: this.rankingPanel,
+            control: this.controlCard,
+            active: function () {
+                return this.activeApps().length ? this.activeAppsPanel() : null;
+            },
+            deviceRank: this.devicesPanel,
+            category: this.categoryPanel,
+            trend: this.trendPanel,
+            devices: this.devicesGridCard,
+            time: this.timeControlPanel,
+        };
+        names.forEach(function (n) {
+            var slot = this._slots[n];
+            if (!slot) return;
+            var fn = map[n];
+            var node = fn ? fn.call(this) : null;
+            if (!node) {
+                dom.content(slot, []);
+                slot.style.display = 'none';
+                return;
+            }
+            slot.style.display = '';
+            dom.content(slot, [node]);
+        }, this);
         this.renderModal();
         if (this._focusSearch && this._searchEl && this._searchEl.focus) {
             this._focusSearch = false;

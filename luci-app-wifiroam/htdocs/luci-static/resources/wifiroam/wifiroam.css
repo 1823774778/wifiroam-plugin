@@ -1754,7 +1754,7 @@ input.wr-switch-input:checked {
 .wr-apps-page {
     display: flex;
     flex-direction: column;
-    gap: 0.9em;
+    gap: 1em;
 }
 .wr-apps-panel {
     border: 1px solid var(--wr-border);
@@ -2159,7 +2159,24 @@ input.wr-switch-input:checked {
 .wr-apps-insights {
     display: grid;
     gap: 1em;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: minmax(0, 1.65fr) minmax(280px, 1fr);
+}
+.wr-apps-bottom {
+    align-items: stretch;
+    display: grid;
+    gap: 1em;
+    grid-template-columns: minmax(0, 1.65fr) minmax(280px, 1fr);
+}
+.wr-apps-slot {
+    min-width: 0;
+}
+.wr-apps-insights .wr-apps-slot,
+.wr-apps-bottom .wr-apps-slot {
+    display: flex;
+}
+.wr-apps-insights .wr-apps-slot > .wr-apps-panel,
+.wr-apps-bottom .wr-apps-slot > .wr-apps-panel {
+    flex: 1 1 auto;
 }
 .wr-apps-donut-row {
     align-items: center;
@@ -2313,7 +2330,7 @@ input.wr-switch-input:checked {
 .wr-apps-time-body {
     display: grid;
     gap: 1em;
-    grid-template-columns: minmax(0, 1.2fr) minmax(260px, 1fr);
+    grid-template-columns: minmax(0, 1fr);
 }
 .wr-apps-time-editor,
 .wr-apps-time-rules {
@@ -2796,15 +2813,13 @@ input.wr-switch-input:checked {
     padding: 0 0.65em;
 }
 @media (max-width: 900px) {
+    .wr-apps-dashboard,
     .wr-apps-insights,
-    .wr-apps-time-body {
+    .wr-apps-bottom {
         grid-template-columns: minmax(0, 1fr);
     }
 }
 @media (max-width: 860px) {
-    .wr-apps-dashboard {
-        grid-template-columns: minmax(0, 1fr);
-    }
     .wr-apps-modal-stats {
         grid-template-columns: repeat(2, minmax(0, 1fr));
     }
