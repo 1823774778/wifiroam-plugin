@@ -71,7 +71,7 @@ const GUEST_DEFAULT_SSID = "Guest";
 const GUEST_SEC_PREFIX = "wifiroam_guest_";
 const GUEST_NFT_TABLE = "wifiroam_guest";
 // 协议/行为版本：LuCI 侧要求一致，不一致时「重启」会自动 stop+start 修复
-const DAEMON_VERSION = 9;
+const DAEMON_VERSION = 10;
 
 const ROAM_KEYS = [
 	"ieee80211r", "mobility_domain", "ft_over_ds", "ft_psk_generate_local",
@@ -1661,6 +1661,23 @@ function send_hello() {
 	});
 }
 
+// 已组网成员（含本机）占用的全部接口 MAC。配对后子 AP 切到中继 AP 模式时
+// br-lan 的 MAC 可能变化，发现表里会留下旧 MAC 的条目；只按当前 peer 的
+// 单个 MAC 比对时，界面就会再次把已经添加过的子路由当成新设备。
+function member_mac_set() {
+	let out = {};
+	let self_mn = macnorm(state.self.mac);
+	if (length(self_mn) == 12) out[self_mn] = true;
+	for (let m in keys(state.self.ifaces ?? {})) out[m] = true;
+	for (let mn, p in state.peers) {
+		out[mn] = true;
+		let pm = macnorm(p.mac ?? "");
+		if (length(pm) == 12) out[pm] = true;
+		for (let m in keys(p.info?.ifaces ?? {})) out[m] = true;
+	}
+	return out;
+}
+
 function udp_rx() {
 	while (true) {
 		let peer = {};
@@ -1685,6 +1702,8 @@ function udp_rx() {
 		}
 
 		if (msg.role == "unconfigured") {
+			// 已组网成员（或它配对前用过的旧接口 MAC）不再算「新设备」
+			if (member_mac_set()[mn]) continue;
 			// 主AP 被重置后会重新广播为 unconfigured：已组网的子AP
 			// 跟随退出，即使 leave 帧丢失也能回到未组网状态
 			if (state.cfg.role == "sap" &&
@@ -1707,6 +1726,9 @@ function udp_rx() {
 
 		let my_th = substr(sha256("wifiroam:" + state.cfg.token), 0, 16);
 		if (state.cfg.token == "" || msg.thash != my_th) continue; // foreign net
+
+		// 设备已配置为本网络的成员：清除配对前遗留的发现记录
+		delete state.discovered[mn];
 
 		let p = state.peers[mn] ??= { clients: null }; // null = 未收过 report，首轮 diff 抑制
 		p.mac = uc(msg.mac);
@@ -4097,6 +4119,11 @@ function srv_rx(conn, req) {
 		let p = state.peers[mn] ??= { clients: null };
 		let prev = p.clients;
 		p.info = args.info;
+		// 设备已成为成员：清掉配对前遗留的「新设备」条目。中继 AP 模式切换
+		// 后接口 MAC 可能变化，旧条目会以另一个 MAC 继续留在发现列表里。
+		delete state.discovered[mn];
+		for (let fm in keys(p.info?.ifaces ?? {}))
+			delete state.discovered[fm];
 		p.clients = args.clients ?? {};
 		p.alias_ver = args.alias_ver ?? 0;
 		p.roam_ver = args.roam_ver ?? 0;
@@ -4958,11 +4985,14 @@ let api_obj = {
 		args: { ubus_rpc_session: "" },
 		call: function(req) {
 			let out = [];
-			for (let mn, d in state.discovered)
+			let known = member_mac_set();
+			for (let mn, d in state.discovered) {
+				if (known[mn]) continue;   // 已配对成员，含其全部接口 MAC
 				push(out, {
 					mac: d.mac, ip: d.ip, lan_ip: d.lan_ip ?? null,
 					name: d.name, model: d.model, last_seen: d.last_seen,
 				});          // 不下发 nonce，配对所需凭据仅留在守护进程内
+			}
 			return { devices: out };
 		},
 	},
@@ -5014,7 +5044,16 @@ let api_obj = {
 									done = true;
 									if (m?.ok) {
 										push_event("paired", d.mac, d.ip);
-										delete state.discovered[mn];
+										// 同一 daemon 实例在切换角色前可能已用另一个接口
+										// MAC 发过发现广播，按 nonce 一并清除，避免刚添加
+										// 的设备又出现在「发现新设备」列表里
+										let drop = [];
+										for (let key, item in state.discovered)
+											if (key == mn ||
+											    (d.nonce != null && item.nonce == d.nonce))
+												push(drop, key);
+										for (let key in drop)
+											delete state.discovered[key];
 									}
 									uloop.timer(0, close_chan);
 								},

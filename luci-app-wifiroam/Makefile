@@ -8,8 +8,8 @@ PKG_LICENSE:=GPL-2.0-or-later
 
 # 主包和中文语言包共用同一个发布号，并与 wifiroam 保持一致；
 # 用 scripts/bump-release.sh 同步递增这三个包。
-PKG_SRC_VERSION:=8
-PKG_PO_VERSION:=8
+PKG_SRC_VERSION:=9
+PKG_PO_VERSION:=9
 
 include $(TOPDIR)/feeds/luci/luci.mk
 
