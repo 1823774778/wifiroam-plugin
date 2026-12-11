@@ -75,7 +75,7 @@ const GUEST_DEFAULT_SSID = "Guest";
 const GUEST_SEC_PREFIX = "wifiroam_guest_";
 const GUEST_NFT_TABLE = "wifiroam_guest";
 // 协议/行为版本：LuCI 侧要求一致，不一致时「重启」会自动 stop+start 修复
-const DAEMON_VERSION = 13;
+const DAEMON_VERSION = 14;
 
 const ROAM_KEYS = [
 	"ieee80211r", "mobility_domain", "ft_over_ds", "ft_psk_generate_local",
@@ -860,16 +860,8 @@ function neighbor_sig() {
 
 // CAP：邻居报告变更去抖。子 AP 入网/离线时报告集合会变，重算一次后
 // 统一推给所有成员，避免每次 report 都全量下发。
-function schedule_neighbor_sync() {
-	if (state.cfg.role != "cap" || state._nr_timer) return;
-	state._nr_timer = uloop.timer(1500, function() {
-		state._nr_timer = null;
-		if (state.cfg.role != "cap" || !current_roam_cfg().enabled) return;
-		if (neighbor_sig() == state._nr_sig) return;
-		push_neighbors_all();
-	});
-}
-
+// 注意：ucode 单遍编译不提升函数声明，push_neighbors_all 必须定义在
+// 本函数之前，否则定时器回调会报 access to undeclared variable。
 function push_neighbors_all() {
 	let nr = member_nr();
 	apply_neighbors(nr);
@@ -883,6 +875,16 @@ function push_neighbors_all() {
 			});
 		} catch (e) {}
 	}
+}
+
+function schedule_neighbor_sync() {
+	if (state.cfg.role != "cap" || state._nr_timer) return;
+	state._nr_timer = uloop.timer(1500, function() {
+		state._nr_timer = null;
+		if (state.cfg.role != "cap" || !current_roam_cfg().enabled) return;
+		if (neighbor_sig() == state._nr_sig) return;
+		push_neighbors_all();
+	});
 }
 
 function push_neighbors_to(mn) {
@@ -3997,6 +3999,19 @@ function precheck() {
 }
 
 // ------------------------------------------------------- SAP -> CAP uplink
+// 必须定义在 sap_rx 之前：ucode 单遍编译，函数体内的前向引用只会在
+// 真正执行到该分支时报 access to undeclared variable（这里是一处回调）。
+function sap_disconnect() {
+	let link = state.link;
+	if (!link) return;
+	log("link to CAP closed");
+	try { link.chan.disconnect(); } catch (e) {}
+	try { link.sock.close(); } catch (e) {}
+	if (link.cap_mac && state.peers[link.cap_mac])
+		state.peers[link.cap_mac].authed = false;
+	state.link = null;
+}
+
 function sap_rx(req) {
 	let link = state.link;
 	if (!link || !link.chan) return 0;
@@ -4176,17 +4191,6 @@ sap_leave_network = function() {
 	apply_role_change();
 	return true;
 };
-
-function sap_disconnect() {
-	let link = state.link;
-	if (!link) return;
-	log("link to CAP closed");
-	try { link.chan.disconnect(); } catch (e) {}
-	try { link.sock.close(); } catch (e) {}
-	if (link.cap_mac && state.peers[link.cap_mac])
-		state.peers[link.cap_mac].authed = false;
-	state.link = null;
-}
 
 function sap_connect(cap_ip) {
 	sap_disconnect();

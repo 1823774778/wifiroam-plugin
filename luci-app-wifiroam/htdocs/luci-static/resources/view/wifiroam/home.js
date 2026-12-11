@@ -15,7 +15,7 @@ var callServiceList = rpc.declare({
 });
 var callRcList = rpc.declare({ object: 'rc', method: 'list', expect: { '': {} } });
 var callRcInit = rpc.declare({ object: 'rc', method: 'init', params: ['name', 'action'] });
-var REQUIRED_VERSION = 13;
+var REQUIRED_VERSION = 14;
 return view.extend({
     st: null,
     svc: null,
@@ -33,7 +33,10 @@ return view.extend({
     },
     versionStale: function () {
         var st = this.st;
-        return !!(st && st.role && st.version !== REQUIRED_VERSION);
+        // 守护进程没起来时无法比较版本（这时页面应提示服务未运行，
+        // 而不是让用户去「重启修复版本」）
+        if (!st || !st.role || st.version == null) return false;
+        return st.version !== REQUIRED_VERSION;
     },
     svcRunning: function () {
         var s = this.svc && this.svc.wifiroam;
@@ -95,6 +98,8 @@ return view.extend({
             if (res[2]) self.rclist = res[2];
             var info = document.getElementById('wr-info');
             if (info) dom.content(info, self.renderInfoPanel());
+            var vw = document.getElementById('wr-verwarn');
+            if (vw) dom.content(vw, self.renderVerWarn());
         });
     },
     serviceAction: function (action) {
@@ -268,24 +273,26 @@ return view.extend({
             ),
         ]);
     },
+    renderVerWarn: function () {
+        if (!this.versionStale()) return '';
+        return E(
+            'div',
+            { class: 'alert-message warning' },
+            _(
+                'The running wifiroamd version does not match this LuCI app. Click Restart to repair automatically.',
+            ),
+        );
+    },
     render: function (data) {
         this.st = (data && data[0]) || {};
         this.svc = data && data[1];
         this.rclist = data && data[2];
         poll.add(L.bind(this.refreshStatus, this), 10);
-        var verWarn = null;
-        if (this.versionStale())
-            verWarn = E(
-                'div',
-                { class: 'alert-message warning' },
-                _(
-                    'The running wifiroamd version does not match this LuCI app. Click Restart to repair automatically.',
-                ),
-            );
         return E('div', { id: 'wr-home', class: 'wr-page' }, [
             wr.css(),
             E('div', { id: 'wr-status' }, wr.statusBar(this.st || {})),
-            verWarn,
+            // 版本提示随轮询更新：重启修复后无需手动刷新页面即可消失
+            E('div', { id: 'wr-verwarn' }, this.renderVerWarn()),
             E('div', { class: 'wr-home-grid' }, [
                 E('div', { id: 'wr-svc' }, this.renderServicePanel()),
                 E('div', { id: 'wr-info' }, this.renderInfoPanel()),
