@@ -757,6 +757,9 @@ msgstr "已开启硬件加速"
 msgid "Hardware acceleration disabled"
 msgstr "已关闭硬件加速"
 
+msgid "Hardware acceleration is controlled by the main AP."
+msgstr "硬件加速由主路由统一控制。"
+
 msgid "Expand"
 msgstr "展开"
 

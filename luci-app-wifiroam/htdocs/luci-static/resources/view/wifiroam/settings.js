@@ -579,16 +579,56 @@ return view.extend({
     },
     // ---- Hardware flow-offload panel ----
     renderOffload: function () {
+        var self = this;
         var off = this.offload || {};
+        var isCap = this.isCap();
         var now = E(
             'span',
             { class: 'wr-hint' },
             off.enabled ? _('Currently on') : _('Currently off'),
         );
+        var lastBox = E(
+            'div',
+            { class: 'wr-hint' },
+            isCap ? this.renderWifiResults((off.last && off.last.results) || []) : '',
+        );
+        function paintStatus(st) {
+            if (!st) return;
+            cb.checked = !!st.enabled;
+            dom.content(now, st.enabled ? _('Currently on') : _('Currently off'));
+            if (isCap)
+                dom.content(
+                    lastBox,
+                    self.renderWifiResults((st.last && st.last.results) || []),
+                );
+        }
+        function pollResults(tries) {
+            return wr.safeCall('offload_status').then(function (st) {
+                paintStatus(st);
+                var results = (st && st.last && st.last.results) || [];
+                var pending = results.some(function (r) {
+                    return r.ok === null || r.ok === undefined;
+                });
+                if (pending && tries < 10)
+                    return new Promise(function (resolve) {
+                        window.setTimeout(resolve, 1500);
+                    }).then(function () {
+                        return pollResults(tries + 1);
+                    });
+            });
+        }
         var cb = E('input', {
             type: 'checkbox',
             class: 'wr-switch-input',
             change: function (ev) {
+                if (!isCap) {
+                    ev.target.checked = !ev.target.checked;
+                    wr.notify(
+                        'warning',
+                        _('Hardware acceleration is controlled by the main AP.'),
+                    );
+                    return;
+                }
                 var want = ev.target.checked;
                 ev.target.disabled = true;
                 wr.call('set_offload', { enabled: want })
@@ -607,13 +647,9 @@ return view.extend({
                                 ? _('Hardware acceleration enabled')
                                 : _('Hardware acceleration disabled'),
                         );
-                        return wr.safeCall('offload_status').then(function (st) {
-                            cb.checked = st ? !!st.enabled : want;
-                            dom.content(
-                                now,
-                                st && st.enabled ? _('Currently on') : _('Currently off'),
-                            );
-                        });
+                        if (res.results)
+                            dom.content(lastBox, self.renderWifiResults(res.results));
+                        return pollResults(0);
                     })
                     .catch(function () {
                         ev.target.checked = !want;
@@ -625,6 +661,7 @@ return view.extend({
             },
         });
         cb.checked = !!off.enabled;
+        cb.disabled = !isCap;
         return E('div', { class: 'cbi-section' }, [
             E('h3', {}, _('Hardware Acceleration (flow offloading)')),
             E('div', { class: 'wr-form-row' }, [
@@ -636,7 +673,14 @@ return view.extend({
                         'When enabled, established connections bypass the firewall rules used for app detection, so app usage statistics and per-app access control may be incomplete. Turn it off if app detection matters more than forwarding throughput.',
                     ),
                 ),
-                E('div', { class: 'wr-hint' }, [_('Applies to all paired APs.'), ' ', now]),
+                E('div', { class: 'wr-hint' }, [
+                    isCap
+                        ? _('Applies to all paired APs.')
+                        : _('Hardware acceleration is controlled by the main AP.'),
+                    ' ',
+                    now,
+                ]),
+                lastBox,
             ]),
         ]);
     },

@@ -71,7 +71,7 @@ const GUEST_DEFAULT_SSID = "Guest";
 const GUEST_SEC_PREFIX = "wifiroam_guest_";
 const GUEST_NFT_TABLE = "wifiroam_guest";
 // 协议/行为版本：LuCI 侧要求一致，不一致时「重启」会自动 stop+start 修复
-const DAEMON_VERSION = 6;
+const DAEMON_VERSION = 7;
 
 const ROAM_KEYS = [
 	"ieee80211r", "mobility_domain", "ft_over_ds", "ft_psk_generate_local",
@@ -435,7 +435,7 @@ let udp_sock;           // discovery socket
 let tcp_srv;            // sync listen socket
 
 // 前向声明：ucode 单遍编译不提升函数声明，使用点必须晚于绑定点
-let sap_report, push_aliases_to, push_roam_to, push_backhaul_to, push_offload_to, push_wifi_to, push_guest_to, apply_result_update, apply_backhaul_result_update, apply_wifi_result_update, apply_guest_result_update, ensure_token, reconfigure, conn_close, leave_all_peers, apply_role_change, sap_leave_network, relay_mode_apply, relay_mode_restore, sap_relay_ensure, appctl_dpi_daemon, roam_default_init, backhaul_selfcheck;
+let sap_report, push_aliases_to, push_roam_to, push_backhaul_to, push_offload_to, push_wifi_to, push_guest_to, apply_result_update, apply_backhaul_result_update, apply_wifi_result_update, apply_offload_result_update, apply_guest_result_update, ensure_token, reconfigure, conn_close, leave_all_peers, apply_role_change, sap_leave_network, relay_mode_apply, relay_mode_restore, sap_relay_ensure, appctl_dpi_daemon, roam_default_init, backhaul_selfcheck;
 // 访客网络：前向声明后置赋值函数（ucode 不提升函数声明）
 let guest_port_sync, guest_after_reload, apply_guest_local, guest_save_local, guest_tick;
 // 需要 local_clients()，只能在它之后绑定
@@ -462,6 +462,7 @@ let state = {
 	last_backhaul: null, // last wireless-backhaul push result summary
 	last_wifi: null,    // last Wi-Fi rename push result summary
 	last_guest: null,   // last guest-network push result summary
+	last_offload: null, // last flow-offload push result summary
 	guest_open: null,   // 访客网络当前是否在开放时段内（null = 未知）
 	guest_tc_sig: "",   // 访客限速 tc 规则的签名，避免每次 tick 重建
 	guest_tc_devs: [],  // 已挂了 qdisc 的访客 netdev（桥不参与桥转发路径，必须挂到 vif）
@@ -1799,22 +1800,9 @@ function offload_apply(on) {
 	cur.set("firewall", "@defaults[0]", "flow_offloading", want);
 	cur.set("firewall", "@defaults[0]", "flow_offloading_hw", want);
 	cur.commit("firewall");
-	// reload 会重建 flowtable，已 offload 的旧流随之清空，避免规则长期不生效
-	cmd_output("/etc/init.d/firewall reload >/dev/null 2>&1");
-	return true;
-}
-
-// SAP 侧：转发不在本机，开关必须交由 CAP 统一执行，再由 CAP 广播回全部子 AP
-function offload_request_cap(on) {
-	let link = state.link;
-	if (!link?.authed) return false;
-	try {
-		link.chan.defer({
-			method: "set_offload",
-			data: { enabled: on ? true : false },
-			data_cb: function() {}, cb: function() {},
-		});
-	} catch (e) { return false; }
+	// reload 会重建 flowtable，已 offload 的旧流随之清空，避免规则长期不生效。
+	// 异步执行：fw4 在部分机型上要几秒，同步会卡住 ubus 和页面。
+	cmd_output("( /etc/init.d/firewall reload >/dev/null 2>&1 ) &");
 	return true;
 }
 
@@ -5430,19 +5418,6 @@ function srv_rx(conn, req) {
 		push_event(args.etype ?? "peer_event", args.mac ?? "", args.info ?? "", args.name ?? "");
 		req.reply({ ok: true });
 		break;
-	case "set_offload": {
-		// SAP 页面上的开关：转发在 CAP，必须由 CAP 执行后再广播回全部子 AP
-		if (state.cfg.role != "cap") {
-			req.reply({ ok: false, error: "not_cap" });
-			break;
-		}
-		let on = req.args.enabled ? true : false;
-		let ok = offload_apply(on);
-		for (let pmn, p in state.peers)
-			if (p.authed) push_offload_to(pmn);
-		req.reply({ ok: ok, enabled: on });
-		break;
-	}
 	case "get_topology":
 		req.reply(build_topology());
 		break;
@@ -5720,21 +5695,49 @@ apply_backhaul_result_update = function(mn, name, ok, ver, err) {
 };
 
 // CAP：把 flow offload 开关广播给所有已认证的子 AP，保证各页面看到同一状态
-push_offload_to = function(mn) {
+apply_offload_result_update = function(mn, ok, err) {
+	if (!state.last_offload) return;
+	for (let r in state.last_offload.results) {
+		if (r.ap == maccolon(mn) || r.ap == mn) {
+			r.ok = ok; r.error = err;
+		}
+	}
+};
+
+push_offload_to = function(mn, on) {
 	let p = state.peers[mn];
-	if (!p?.authed || !p.chan) return;
-	let cur = uci.cursor();
-	cur.load("firewall");
-	let on = cur.get("firewall", "@defaults[0]", "flow_offloading") == "1";
+	if (!p?.authed || !p.chan) {
+		apply_offload_result_update(mn, false, "offline");
+		return false;
+	}
+	if (p.offload_pushing) return true;
+	if (on == null) {
+		let cur = uci.cursor();
+		cur.load("firewall");
+		on = cur.get("firewall", "@defaults[0]", "flow_offloading") == "1";
+	}
+	p.offload_pushing = true;
 	try {
 		p.chan.defer({
 			method: "push_offload",
-			data: { enabled: on },
-			data_cb: function() {}, cb: function() {},
+			data: { enabled: on ? true : false },
+			data_cb: function(m) {
+				p.offload_pushing = false;
+				apply_offload_result_update(mn, m?.ok ?? false, m?.error ?? null);
+			},
+			cb: function(rc) {
+				if (rc != 0) {
+					p.offload_pushing = false;
+					apply_offload_result_update(mn, false, "timeout");
+				}
+			},
 		});
 	} catch (e) {
+		p.offload_pushing = false;
 		peer_link_dead(mn, "push_offload");
+		return false;
 	}
+	return true;
 };
 
 // ------------------------------------------------------------------ ubus API
@@ -6584,25 +6587,31 @@ let api_obj = {
 			let hw = cur.get("firewall", "@defaults[0]", "flow_offloading_hw") == "1";
 			let active = index(cmd_output("nft list chain inet fw4 forward 2>/dev/null"),
 				"flow add") >= 0;
-			return { enabled: sw, hw: hw, active: active };
+			return { enabled: sw, hw: hw, active: active,
+			         role: state.cfg.role, last: state.last_offload };
 		},
 	},
 	set_offload: {
 		args: { ubus_rpc_session: "", enabled: false },
 		call: function(req) {
+			// 硬件加速统一由主 AP 控制，子 AP 不接受本机开关操作
+			if (state.cfg.role != "cap")
+				return { ok: false, error: "not_cap" };
 			let on = req.args.enabled ? true : false;
-			// 子 AP 的转发不发生在本地：本地先落盘保持一致，再通知 CAP 统一执行，
-			// CAP 改完会把最终状态广播回所有子 AP（含本机）
-			if (state.cfg.role == "sap") {
-				offload_apply(on);
-				offload_request_cap(on);
-				return { ok: true, enabled: on };
-			}
-			if (!offload_apply(on))
+			let ok = offload_apply(on);
+			if (!ok)
 				return { ok: false, error: "no_firewall_defaults" };
+			let results = [ { ap: state.self.mac, name: state.self.name, ok: true } ];
+			for (let mn, p in state.peers) {
+				if (!p.authed) continue;
+				push(results, { ap: p.mac ?? maccolon(mn),
+				                name: p.info?.name ?? p.name ?? mn,
+				                ok: null, error: "pending" });
+			}
+			state.last_offload = { ts: time(), enabled: on, results: results };
 			for (let mn, p in state.peers)
-				if (p.authed) push_offload_to(mn);
-			return { ok: true, enabled: on };
+				if (p.authed) push_offload_to(mn, on);
+			return { ok: true, enabled: on, results: results };
 		},
 	},
 	set_appctl: {
