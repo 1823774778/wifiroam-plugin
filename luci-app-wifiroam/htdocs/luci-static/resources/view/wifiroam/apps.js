@@ -9,7 +9,7 @@
 var SVGNS = 'http://www.w3.org/2000/svg';
 // 与 common.js 的 CSS_VER 保持一致：页面自己带版本号，避免 common.js
 // 被浏览器缓存时仍引用旧样式（新布局会退化成整列堆叠）。
-var APP_CSS_VER = '20261210l';
+var APP_CSS_VER = '20261210m';
 function svgNode(tag, attrs) {
     var n = document.createElementNS(SVGNS, tag);
     Object.keys(attrs || {}).forEach(function (k) {
@@ -2294,13 +2294,13 @@ return view.extend({
         this._slots = slots;
         dom.content(this.bodyEl, [
             slots.header,
-            slots.live,
+            E('div', { class: 'wr-apps-top' }, [slots.control]),
             E('div', { class: 'wr-apps-grid' }, [
                 slots.overview,
                 slots.category,
                 slots.ranking,
                 slots.deviceRank,
-                slots.control,
+                slots.live,
                 slots.trend,
                 slots.devices,
                 slots.time,
