@@ -31,8 +31,12 @@ const HELLO_INTERVAL = 5000;
 const TICK_INTERVAL = 10000;
 const MAX_EVENTS = 100;
 const WIRED_TTL = 300;    // s wired client stays listed after last FDB sighting
-const STEER_COOLDOWN = 60;  // s 同一终端两次 BSS Transition 引导的最小间隔
-const MIN_STEER_ASSOC = 20; // s 终端入网后至少稳定这么久才允许被引导
+const STEER_COOLDOWN = 15;  // s 同一终端两次 BSS Transition 引导的最小间隔
+const MIN_STEER_ASSOC = 10; // s 终端入网后至少稳定这么久才允许被引导
+// 信号检测节奏：2s 一次采样，连续 2 次低于阈值才引导（约 4s 响应），
+// 既比原来的 10s 检测快得多，又不会被瞬时抖动误触发。
+const STEER_TICK_MS = 2000;
+const STEER_LOW_SAMPLES = 2;
 const BACKHAUL_SECTION = "wifiroam_bh";
 const BACKHAUL_DEFAULT_SSID = "wifiroam-bh";
 const BACKHAUL_CAPS_PATH = ALIAS_DIR + "/caps.json";
@@ -47,7 +51,7 @@ const DEVICES_PATH = ALIAS_DIR + "/devices.json";
 const DEVICES_MAX = 512;
 const DEVICES_FLUSH = 60;
 const STEER_KICK_AFTER = 3;        // 连续 BTM 引导无果后强制断开
-const STEER_KICK_COOLDOWN = 1800;  // s 同一终端两次强制断开的最小间隔
+const STEER_KICK_COOLDOWN = 300;   // s 同一终端两次强制断开的最小间隔
 const PIN_BAN_MS = 120000;         // 固定终端连错 AP 时 hostapd 禁入时长
 const PIN_KICK_COOLDOWN = 30;      // s 同一终端两次踢回目标 AP 的最小间隔
 const BAN_TABLE = "wifiroam_ban";
@@ -71,7 +75,7 @@ const GUEST_DEFAULT_SSID = "Guest";
 const GUEST_SEC_PREFIX = "wifiroam_guest_";
 const GUEST_NFT_TABLE = "wifiroam_guest";
 // 协议/行为版本：LuCI 侧要求一致，不一致时「重启」会自动 stop+start 修复
-const DAEMON_VERSION = 10;
+const DAEMON_VERSION = 11;
 
 const ROAM_KEYS = [
 	"ieee80211r", "mobility_domain", "ft_over_ds", "ft_psk_generate_local",
@@ -130,8 +134,13 @@ let state = {
 	revoked: {},             // CAP: macnorm -> ts，已被删除的子AP
 	steer_last: {},     // macnorm -> 上次 BSS Transition 引导时间
 	steer_tries: {},    // macnorm -> 连续引导无果次数
+	steer_low: {},      // macnorm -> 连续低于阈值的采样次数
 	steer_mute: {},     // macnorm -> 强制断开后的静音截止时间
 	kick_last: {},      // macnorm -> 上次强制断开时间
+	roam_neighbors: [], // 全网 AP 的 802.11k 邻居报告（用于 BTM 候选列表）
+	nr_fail: {},        // ifname -> 该口不支持 rrm_nr_set（只记一次日志）
+	_nr_sig: "",        // CAP: 上次下发的邻居报告签名
+	_nr_timer: null,    // CAP: 邻居报告同步去抖定时器
 	net_names: {},      // SAP: CAP 下发的 macnorm -> { hostname, ip }（SAP 无 DHCP，名称需由 CAP 提供）
 	roster: null,       // SAP: CAP 下发的全网络 AP/SSID 概览（用于开启前检查一致展示）
 	cap_last_apply: null,    // SAP: CAP 下发的漫游应用结果（与主 AP 展示一致）
@@ -663,13 +672,21 @@ function self_uptime() {
 	return int(split(trim(fs.readfile("/proc/uptime") ?? "0"), " ")[0]);
 }
 
-function wifi_ifaces() {
+// 本机全部 AP 口（含 disabled）：disabled 也返回，供主 AP 判断子 AP
+// 是否真的在广播统一 SSID（出厂/中继模式可能把 AP 口关掉）。
+function wifi_ifaces_all() {
 	let out = [];
+	// UCI wifi-iface section -> 实际接口名（hostapd ubus 对象按接口名命名）
+	let im = {};
+	let ws = ubusc.call("network.wireless", "status");
+	for (let rn, r in ws ?? {})
+		for (let ifc in r.interfaces ?? {})
+			if (ifc.section && ifc.ifname)
+				im[ifc.section] = ifc.ifname;
 	let cur = uci.cursor();
 	cur.load("wireless");
 	cur.foreach("wireless", "wifi-iface", function(s) {
 		if (s.mode && s.mode != "ap") return;
-		if (s.disabled == "1") return;
 		if (s.wifiroam_guest == "1") return;   // 访客口不算主人网络
 		if (s[".name"] == BACKHAUL_SECTION) return; // 无线回程口不在界面展示
 		push(out, {
@@ -678,19 +695,186 @@ function wifi_ifaces() {
 			band: cur.get("wireless", s.device, "band") ?? "?",
 			device: s.device,
 			section: s[".name"],
+			ifname: im[s[".name"]] ?? null,
+			disabled: (s.disabled ?? "0") == "1",
 		});
 	});
 	return out;
 }
 
+function wifi_ifaces() {
+	let out = [];
+	for (let w in wifi_ifaces_all())
+		if (!w.disabled) push(out, w);
+	return out;
+}
+
+// 主 AP 当前要下发的 SSID/密码（每个频段一条，含明文 key）
+function wifi_push_list() {
+	let cur = uci.cursor();
+	cur.load("wireless");
+	let out = [], seen = {};
+	cur.foreach("wireless", "wifi-iface", function(s) {
+		if (s.mode && s.mode != "ap") return;
+		if (s.wifiroam_guest == "1") return;
+		if (s[".name"] == BACKHAUL_SECTION) return;
+		let band = cur.get("wireless", s.device, "band") ?? "?";
+		if (seen[band]) return;
+		seen[band] = true;
+		push(out, { band, ssid: s.ssid ?? "", key: s.key ?? "" });
+	});
+	return out;
+}
+
+// 子 AP 上报的 AP 口与主 AP 管理的频段不一致（SSID 不同或口被禁用）
+function wifi_ssid_mismatch(remote) {
+	if (type(remote) != "array" || !length(remote)) return false;
+	for (let m in wifi_ifaces()) {
+		let hit = null;
+		for (let r in remote)
+			if ((r.band ?? "?") == (m.band ?? "?")) { hit = r; break; }
+		if (!hit) continue;   // 子 AP 没有该频段（单频设备），不算不一致
+		if (hit.disabled) return true;
+		if ((hit.ssid ?? "") != (m.ssid ?? "")) return true;
+	}
+	return false;
+}
+
+// 本机各 AP 口的 802.11k 邻居报告（hostapd rrm_nr_get_own）。返回值的
+// 第三项是十六进制邻居报告，可直接作为 802.11v BTM 的候选列表。
+function wifi_nr(ifaces) {
+	let out = [];
+	ifaces ??= wifi_ifaces();
+	for (let w in ifaces) {
+		if (!w.ifname) continue;
+		let r = ubusc.call("hostapd." + w.ifname, "rrm_nr_get_own");
+		let v = r?.value;
+		if (type(v) != "array" || length(v) < 3) continue;
+		push(out, {
+			ifname: w.ifname,
+			bssid: lc(v[0] ?? ""),
+			ssid: v[1] ?? w.ssid ?? "",
+			nr: v[2] ?? "",
+		});
+	}
+	return out;
+}
+
+// CAP：本机 + 所有在线子 AP 的邻居报告，构成全网的候选 BSS 列表
+function member_nr() {
+	let out = wifi_nr();
+	for (let mn, p in state.peers) {
+		if (!p.authed) continue;
+		for (let e in (p.info?.nr ?? []))
+			if (e?.bssid) push(out, e);
+	}
+	return out;
+}
+
+// 把全网邻居报告写入本机 hostapd。缺少这步时 rrm_neighbor_report 虽然
+// 开启但列表为空，客户端拿不到候选 AP，只能粘在原 AP 上不漫游。
+function apply_neighbors(entries) {
+	if (type(entries) != "array") return false;
+	let prev = state.roam_neighbors ?? [];
+	state.roam_neighbors = entries;
+	let own = wifi_nr();
+	let ownb = {};
+	for (let e in own) ownb[e.bssid] = true;
+	let ok = false;
+	for (let w in own) {
+		let list = [];
+		for (let e in entries) {
+			let b = lc(e?.bssid ?? "");
+			if (b == "" || ownb[b]) continue;
+			if ((e.ssid ?? "") != (w.ssid ?? "")) continue;
+			if ((e.nr ?? "") == "") continue;
+			push(list, [ e.bssid, e.ssid ?? "", e.nr ]);
+		}
+		// 之前配置过而这次为空（对方 AP 离线）：也要写入空列表清掉旧条目
+		if (!length(list) && !length(prev)) continue;
+		let r = ubusc.call("hostapd." + w.ifname, "rrm_nr_set", { list });
+		if (r == null) {
+			if (!state.nr_fail?.[w.ifname]) {
+				state.nr_fail ??= {};
+				state.nr_fail[w.ifname] = true;
+				log("rrm_nr_set unavailable on " + w.ifname);
+			}
+			continue;
+		}
+		ok = true;
+	}
+	return ok;
+}
+
+function neighbor_sig() {
+	let parts = [];
+	for (let e in member_nr())
+		push(parts, sprintf("%s|%s", e.bssid ?? "", e.nr ?? ""));
+	sort(parts);
+	return join(",", parts);
+}
+
+// CAP：邻居报告变更去抖。子 AP 入网/离线时报告集合会变，重算一次后
+// 统一推给所有成员，避免每次 report 都全量下发。
+function schedule_neighbor_sync() {
+	if (state.cfg.role != "cap" || state._nr_timer) return;
+	state._nr_timer = uloop.timer(1500, function() {
+		state._nr_timer = null;
+		if (state.cfg.role != "cap" || !current_roam_cfg().enabled) return;
+		if (neighbor_sig() == state._nr_sig) return;
+		push_neighbors_all();
+	});
+}
+
+function push_neighbors_all() {
+	let nr = member_nr();
+	apply_neighbors(nr);
+	state._nr_sig = neighbor_sig();
+	for (let mn, p in state.peers) {
+		if (!p.authed || !p.chan) continue;
+		try {
+			p.chan.defer({
+				method: "push_neighbors", data: { neighbors: nr },
+				data_cb: function() {}, cb: function() {},
+			});
+		} catch (e) {}
+	}
+}
+
+function push_neighbors_to(mn) {
+	let p = state.peers[mn];
+	if (!p?.authed || !p.chan) return false;
+	try {
+		p.chan.defer({
+			method: "push_neighbors", data: { neighbors: member_nr() },
+			data_cb: function() {}, cb: function() {},
+		});
+		return true;
+	} catch (e) { return false; }
+}
+
+// hostapd 重启或无线 reload 会清空运行时的邻居报告库；周期补写一次，
+// 保证终端随时都能通过 802.11k 拿到候选 AP。
+function neighbor_keepalive() {
+	if (!length(state.roam_neighbors)) return;
+	if (!current_roam_cfg().enabled) return;
+	apply_neighbors(state.roam_neighbors);
+}
+
 function self_info() {
+	let all = wifi_ifaces_all();
+	let en = [];
+	for (let w in all)
+		if (!w.disabled) push(en, w);
 	return {
 		mac: state.self.mac, ip: state.self.ip,
 		name: state.self.name, hostname: state.self.hostname,
 		model: state.self.model, firmware: state.self.firmware,
 		role: state.cfg.role, uptime: self_uptime(),
 		ifaces: state.self.ifaces ?? {},
-		wifi: wifi_ifaces(), uplink: detect_uplink(),
+		wifi: en, wifi_all: all,
+		uplink: detect_uplink(),
+		nr: wifi_nr(en),
 		bh_mode: current_backhaul_cfg().active_mode,
 		bh_channel: current_backhaul_cfg().channel,
 	};
@@ -745,8 +929,18 @@ function apply_wifi_local(ssids) {
 		let want = null;
 		for (let it in ssids)
 			if (it.band == band) want = it;
-		if (want != null && want.ssid != "")
+		if (want != null && want.ssid != "") {
+			// 出厂/中继模式可能把 AP 口甚至射频置为 disabled，且仍是默认
+			// SSID：只改 SSID 不会发射，子 AP 等于没广播，终端全留在主 AP。
+			// 仅在「原本不是目标 SSID」时顺手启用，避免覆盖用户主动关闭的频段。
+			if ((s.ssid ?? "") != want.ssid) {
+				if ((s.disabled ?? "0") == "1")
+					cur.set("wireless", s[".name"], "disabled", "0");
+				if (cur.get("wireless", s.device, "disabled") == "1")
+					cur.set("wireless", s.device, "disabled", "0");
+			}
 			cur.set("wireless", s[".name"], "ssid", want.ssid);
+		}
 		if (want != null && want.key != "") {
 			cur.set("wireless", s[".name"], "key", want.key);
 			// 开放网络加密为 none/空时补上 WPA2，否则设了密码也不生效
@@ -1744,14 +1938,18 @@ function udp_rx() {
 
 function expire_tick() {
 	let now = time();
+	let dropped = false;
 	for (let mn in keys(state.peers)) {
 		if (now - (state.peers[mn].last_seen ?? 0) > PEER_TTL) {
 			let p = state.peers[mn];
 			push_event("ap_offline", maccolon(mn), p.name ?? "");
 			if (p.chan) p.chan.disconnect();
 			delete state.peers[mn];
+			dropped = true;
 		}
 	}
+	// 子 AP 离线后它广播的 BSS 已不可用，邻居报告需要重算
+	if (dropped) schedule_neighbor_sync();
 	for (let mn in keys(state.discovered))
 		if (now - state.discovered[mn].last_seen > DISCOVER_TTL)
 			delete state.discovered[mn];
@@ -3797,8 +3995,14 @@ function sap_rx(req) {
 	switch (req.type) {
 	case "push_roam_config": {
 		let r = apply_roam_local(req.args.roam, req.args.members ?? []);
+		apply_neighbors(req.args.neighbors ?? []);
 		req.reply({ ok: r.ok, ver: r.ver,
 		            kvr: applied_kvr(req.args.roam?.ssids ?? []) });
+		break;
+	}
+	case "push_neighbors": {
+		apply_neighbors(req.args.neighbors ?? []);
+		req.reply({ ok: true });
 		break;
 	}
 	case "push_aliases": {
@@ -4098,6 +4302,9 @@ function srv_rx(conn, req) {
 				push_guest_to(mn, ga);
 			if (state.cfg.role == "cap")
 				push_offload_to(mn);
+			// 重连的子 AP 补齐 802.11k 邻居列表（配置版本没变也可能缺失）
+			if (state.cfg.role == "cap" && current_roam_cfg().enabled)
+				push_neighbors_to(mn);
 			if (state.cfg.role == "cap") {
 				let bhc = current_backhaul_cfg();
 				if (bhc.enabled && bhc.active_mode &&
@@ -4124,6 +4331,22 @@ function srv_rx(conn, req) {
 		delete state.discovered[mn];
 		for (let fm in keys(p.info?.ifaces ?? {}))
 			delete state.discovered[fm];
+		// 成员集合变化会影响全网邻居报告，去抖后统一下发
+		schedule_neighbor_sync();
+		// 新配对/恢复出厂的子 AP 若没有统一 SSID（或 AP 口被禁用），补发一次；
+		// 限频并限制次数，避免对无法应用的设备反复重启无线
+		if (state.cfg.role == "cap") {
+			if (wifi_ssid_mismatch(p.info?.wifi_all)) {
+				if (int(p.wifi_sync_tries ?? 0) < 3 &&
+				    time() - (p.wifi_sync_ts ?? 0) >= 300) {
+					p.wifi_sync_ts = time();
+					p.wifi_sync_tries = int(p.wifi_sync_tries ?? 0) + 1;
+					push_wifi_to(mn, wifi_push_list());
+				}
+			} else {
+				p.wifi_sync_tries = 0;
+			}
+		}
 		p.clients = args.clients ?? {};
 		p.alias_ver = args.alias_ver ?? 0;
 		p.roam_ver = args.roam_ver ?? 0;
@@ -4289,7 +4512,7 @@ push_roam_to = function(mn) {
 	try {
 		p.chan.defer({
 			method: "push_roam_config",
-			data: { roam, members: member_list() },
+			data: { roam, members: member_list(), neighbors: member_nr() },
 			data_cb: function(m) {
 				p.roam_pushing = false;
 				apply_result_update(mn, name, m?.ok ?? false, m?.ver ?? null, null, m?.kvr ?? null);
@@ -4755,6 +4978,11 @@ let api_obj = {
 			let members = member_list();
 			let results = [];
 			let lr = apply_roam_local(roam, members);
+			// 主AP 自己也写一份邻居报告，客户端在 CAP 上同样能收到候选列表
+			if (roam.enabled) {
+				apply_neighbors(member_nr());
+				state._nr_sig = neighbor_sig();
+			}
 			push(results, { ap: state.self.mac, name: state.self.name,
 			                ok: lr.ok, ver: lr.ver, kvr: applied_kvr(roam.ssids) });
 			// 先落 last_apply，再推送，才能收集到各 SAP 的异步回执
@@ -5284,6 +5512,32 @@ let api_obj = {
 // ------------------------------------------------------- RSSI steering (11v)
 // 信号低于阈值时，通过 hostapd 的 BSS Transition Management 主动引导终端
 // 切换到更合适的 AP。CAP/SAP 各自对自己下挂的终端执行，避免跨节点转发。
+// 只读 hostapd 客户端表（不跑 iw station dump / 不解析租约），可支撑 2s 级检测。
+function wifi_stations(ifaces) {
+	let out = [];
+	ifaces ??= wifi_ifaces();
+	// AP 自身接口（无线回程 STA 口等）不是终端，不参与引导
+	let excl = {};
+	for (let m in keys(state.self.ifaces ?? {})) excl[m] = true;
+	for (let pmn, p in state.peers)
+		for (let m in keys(p.info?.ifaces ?? {})) excl[m] = true;
+	for (let w in ifaces) {
+		if (!w.ifname) continue;
+		let res = ubusc.call("hostapd." + w.ifname, "get_clients");
+		if (!res?.clients) continue;
+		for (let mac, ci in res.clients) {
+			let mn = macnorm(mac);
+			if (length(mn) != 12 || excl[mn]) continue;
+			push(out, {
+				mn, mac: uc(mac), ifname: w.ifname, ssid: w.ssid,
+				rssi: ci.signal ?? null,
+				connected_time: ci.connected_time ?? null,
+			});
+		}
+	}
+	return out;
+}
+
 function steer_tick() {
 	if (state.cfg.role == "unconfigured") return;
 	let roam = current_roam_cfg();
@@ -5298,17 +5552,44 @@ function steer_tick() {
 	if (!has_peer) return;   // 单 AP 无处分流，引导只会让终端掉线
 
 	let now = time();
-	let clients = local_clients();
-	for (let mn, c in clients) {
-		if (c.type != "wifi" || !c.ifname) continue;
+	// 本机各口的 BSSID 与全网候选邻居报告：BTM 带候选列表时终端才知道该迁到哪
+	let ifaces = wifi_ifaces();
+	let own = wifi_nr(ifaces);
+	let bssid_of = {};
+	for (let e in own) bssid_of[e.ifname] = e.bssid;
+	let pool = state.roam_neighbors ?? [];
+	if (!length(pool)) pool = own;
+
+	let seen = {};
+	let stations = wifi_stations(ifaces);
+	let stmap = {};
+	for (let s in stations) stmap[s.mn] = s;
+	for (let s in stations) {
+		let mn = s.mn;
+		seen[mn] = true;
 		// 固定 AP 的终端完全退出自动引导：钉在本 AP 时信号再差也不迁走
-		if (pin_of(mn)) { delete state.steer_tries[mn]; continue; }
-		if (c.ssid == null || index(roam.ssids, c.ssid) < 0) continue;
-		let rssi = c.rssi;
+		if (pin_of(mn)) {
+			delete state.steer_tries[mn];
+			delete state.steer_low[mn];
+			continue;
+		}
+		if (s.ssid == null || index(roam.ssids, s.ssid) < 0) {
+			delete state.steer_low[mn];
+			continue;
+		}
+		let rssi = s.rssi;
 		if (rssi == null) continue;
 		rssi = int(rssi);
-		if (rssi >= threshold) { delete state.steer_tries[mn]; continue; }
-		if (c.connected_time != null && int(c.connected_time) < MIN_STEER_ASSOC) {
+		if (rssi >= threshold) {
+			delete state.steer_tries[mn];
+			delete state.steer_low[mn];
+			continue;
+		}
+		// 连续多次采样都低于阈值才动作，避免瞬时抖动导致来回引导
+		let low = int(state.steer_low[mn] ?? 0) + 1;
+		state.steer_low[mn] = low;
+		if (low < STEER_LOW_SAMPLES) continue;
+		if (s.connected_time != null && int(s.connected_time) < MIN_STEER_ASSOC) {
 			delete state.steer_tries[mn];
 			continue;
 		}
@@ -5318,7 +5599,7 @@ function steer_tick() {
 			// 刚被踢过又回到原 AP，说明附近没有更强的 AP，别再反复踢
 			if (int(state.steer_mute[mn] ?? 0) > now) continue;
 			try {
-				ubusc.call("hostapd." + c.ifname, "del_client", {
+				ubusc.call("hostapd." + s.ifname, "del_client", {
 					addr: maccolon(mn), deauth: true, reason: 1, ban_time: 0,
 				});
 				state.kick_last[mn] = now;
@@ -5327,28 +5608,50 @@ function steer_tick() {
 				state.steer_last[mn] = now;
 				push_event("roam_kick", maccolon(mn),
 					sprintf("rssi=%d < %d", rssi, threshold),
-					client_name_of(mn, clients));
+					client_name_of(mn, stmap));
 			} catch (e) {
 				log("kick " + mn + " failed");
 			}
 			continue;
 		}
+		// 同 SSID、非当前 BSS 的候选列表（含其他频段与其他 AP）
+		let cand = [];
+		let cur_bssid = bssid_of[s.ifname] ?? "";
+		for (let e in pool) {
+			if ((e.ssid ?? "") != (s.ssid ?? "")) continue;
+			if (e.bssid == cur_bssid || !e.nr) continue;
+			push(cand, e.nr);
+		}
 		try {
-			ubusc.call("hostapd." + c.ifname, "bss_transition_request", {
+			let req = {
 				addr: maccolon(mn),
 				disassociation_imminent: true,
-				disassociation_timer: 5,
-				validity_period: 10,
-			});
+				disassociation_timer: 3,
+				validity_period: 5,
+			};
+			if (length(cand)) {
+				req.abridged = true;
+				req.neighbors = cand;
+			}
+			ubusc.call("hostapd." + s.ifname, "bss_transition_request", req);
 			state.steer_last[mn] = now;
 			state.steer_tries[mn] = tries + 1;
 			push_event("roam_steer", maccolon(mn),
-				sprintf("rssi=%d < %d", rssi, threshold),
-				client_name_of(mn, clients));
+				sprintf("rssi=%d < %d cand=%d", rssi, threshold, length(cand)),
+				client_name_of(mn, stmap));
 		} catch (e) {
 			log("steer " + mn + " failed");
 		}
 	}
+	// 终端已离开本机（漫游成功/离线）：清空引导计数，避免下次关联时继承
+	for (let mn in keys(state.steer_tries))
+		if (!seen[mn]) {
+			delete state.steer_tries[mn];
+			delete state.steer_low[mn];
+			delete state.steer_last[mn];
+		}
+	for (let mn in keys(state.steer_low))
+		if (!seen[mn]) delete state.steer_low[mn];
 }
 
 // 固定 AP：把终端钉在某台 AP 上；连到别的 AP 时主动断开并短时禁入，
@@ -6094,7 +6397,8 @@ function main() {
 	uloop.interval(TICK_INTERVAL, sap_report);
 	uloop.interval(TICK_INTERVAL, expire_tick);
 	uloop.interval(TICK_INTERVAL, backhaul_tick);
-	uloop.interval(TICK_INTERVAL, steer_tick);
+	uloop.interval(STEER_TICK_MS, steer_tick);
+	uloop.interval(30000, neighbor_keepalive);
 	uloop.interval(TICK_INTERVAL, pin_tick);
 	uloop.interval(TICK_INTERVAL, guest_tick);
 	uloop.interval(TICK_INTERVAL, ban_tick);
