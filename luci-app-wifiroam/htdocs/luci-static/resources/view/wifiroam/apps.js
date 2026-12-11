@@ -2296,9 +2296,7 @@ return view.extend({
             overview: this.overviewCard,
             ranking: this.rankingPanel,
             control: this.controlCard,
-            live: function () {
-                return this.activeApps().length ? this.activeAppsPanel() : null;
-            },
+            live: this.activeAppsPanel,
             deviceRank: this.devicesPanel,
             category: this.categoryPanel,
             trend: this.trendPanel,
