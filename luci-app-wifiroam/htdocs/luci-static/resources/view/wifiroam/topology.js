@@ -2517,6 +2517,13 @@ return view.extend({
                 input,
                 E('div', { class: 'wr-hint' }, _('Leave empty to use the detected name.')),
             ]),
+            n.type === 'ap'
+                ? E(
+                      'div',
+                      { class: 'wr-hint' },
+                      _('Saving will also set the hostname of this device.'),
+                  )
+                : '',
             E('div', { class: 'wr-hint' }, n.mac || ''),
         ]);
         var cancel = E(

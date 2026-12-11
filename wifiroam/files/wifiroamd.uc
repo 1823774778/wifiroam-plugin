@@ -75,7 +75,7 @@ const GUEST_DEFAULT_SSID = "Guest";
 const GUEST_SEC_PREFIX = "wifiroam_guest_";
 const GUEST_NFT_TABLE = "wifiroam_guest";
 // 协议/行为版本：LuCI 侧要求一致，不一致时「重启」会自动 stop+start 修复
-const DAEMON_VERSION = 11;
+const DAEMON_VERSION = 12;
 
 const ROAM_KEYS = [
 	"ieee80211r", "mobility_domain", "ft_over_ds", "ft_psk_generate_local",
@@ -435,10 +435,51 @@ function revoked_del(mn) {
 	revoked_save();
 }
 
+// 把设备名同步为系统主机名：写 UCI system 持久化并立即生效。
+function hostname_apply(name) {
+	name = trim(name ?? "");
+	if (name == "") return false;
+	if (name != state.self.hostname) {
+		let cur = uci.cursor();
+		cur.load("system");
+		if (cur.get("system", "@system[0]") != null) {
+			cur.set("system", "@system[0]", "hostname", name);
+			cur.commit("system");
+		}
+		fs.writefile("/proc/sys/kernel/hostname", name + "\n");
+		state.self.hostname = name;
+		log(sprintf("hostname -> %s", name));
+	}
+	// 未单独设置节点名时，插件显示名跟随主机名
+	state.self.name = state.cfg.name != "" ? state.cfg.name : name;
+	return true;
+}
+
+function push_hostname_to(mn, name) {
+	let p = state.peers[mn];
+	if (!p?.authed || !p.chan) return false;
+	try {
+		p.chan.defer({
+			method: "set_hostname", data: { name: name },
+			data_cb: function() {}, cb: function() {},
+		});
+		return true;
+	} catch (e) { return false; }
+}
+
+// 拓扑页改名：本机直接改主机名，成员 AP 通过控制通道下发。
+function hostname_sync(mn, name) {
+	name = trim(name ?? "");
+	if (name == "" || length(mn) != 12) return false;
+	if (mn == macnorm(state.self.mac)) return hostname_apply(name);
+	return push_hostname_to(mn, name);
+}
+
 function alias_apply(mac, name, icon, note) {
 	let raw = devnorm(mac);
 	let mn = device_key(raw);
 	if (length(mn) != 12 && !match(mn, /^g[0-9a-f]{12}$/)) return false;
+	let old_name = state.aliases.map[mn]?.name ?? "";
 	if ((name ?? "") == "" && !icon && !note)
 		delete state.aliases.map[mn];
 	else
@@ -453,6 +494,9 @@ function alias_apply(mac, name, icon, note) {
 	}
 	state.aliases.ver = time();
 	alias_save();
+	// 改名同时同步该设备的主机名（主/子 AP 都生效）
+	if ((name ?? "") != "" && (name ?? "") != old_name)
+		hostname_sync(mn, name);
 	return true;
 }
 
@@ -4005,6 +4049,11 @@ function sap_rx(req) {
 		req.reply({ ok: true });
 		break;
 	}
+	case "set_hostname": {
+		// CAP 在拓扑页改了本机名称：同步为系统主机名
+		req.reply({ ok: hostname_apply(req.args.name ?? "") });
+		break;
+	}
 	case "push_aliases": {
 		let a = req.args.aliases;
 		if (a && (a.ver ?? 0) > state.aliases.ver) {
@@ -4305,6 +4354,10 @@ function srv_rx(conn, req) {
 			// 重连的子 AP 补齐 802.11k 邻居列表（配置版本没变也可能缺失）
 			if (state.cfg.role == "cap" && current_roam_cfg().enabled)
 				push_neighbors_to(mn);
+			// 拓扑页设置过的名称同时作为该 AP 的主机名，重连时补下发
+			let al_nm = state.aliases.map[mn]?.name;
+			if (state.cfg.role == "cap" && al_nm)
+				push_hostname_to(mn, al_nm);
 			if (state.cfg.role == "cap") {
 				let bhc = current_backhaul_cfg();
 				if (bhc.enabled && bhc.active_mode &&
@@ -5045,20 +5098,29 @@ let api_obj = {
 				push(ssids, { band: it.band ?? "?", ssid: ssid, key: key });
 			}
 
-			// 多频合一且密码留空：沿用现有密码复制到所有频段，避免只合一名称
+			// 密码留空 = 使用主路由当前密码：按频段读取本机现有口令补全，
+			// 统一无线后子 AP 会改成与主路由相同的密码，而不是保留各自旧密码
+			let cur0 = uci.cursor();
+			cur0.load("wireless");
+			let cur_key = {};
+			cur0.foreach("wireless", "wifi-iface", function(s) {
+				if (s.mode && s.mode != "ap") return;
+				if (s.wifiroam_guest == "1") return;
+				let band = cur0.get("wireless", s.device, "band") ?? "?";
+				if (cur_key[band] == null) cur_key[band] = s.key ?? "";
+			});
+			for (let it in ssids)
+				if (it.key == "" && (cur_key[it.band] ?? "") != "")
+					it.key = cur_key[it.band];
+			// 多频合一：各频段强制使用同一个口令（取第一个非空值），
+			// 避免 2.4G/5G 原本密码不同导致合一后终端连不上
 			if (req.args.unified) {
-				let cur = uci.cursor();
-				cur.load("wireless");
 				let common = "";
-				cur.foreach("wireless", "wifi-iface", function(s) {
-					if (common != "") return;
-					if (s.mode && s.mode != "ap") return;
-					if (s.wifiroam_guest == "1") return;
-					if (s.key != null && s.key != "") common = s.key;
-				});
+				for (let it in ssids)
+					if (it.key != "") { common = it.key; break; }
 				if (common != "")
 					for (let it in ssids)
-						if (it.key == "") it.key = common;
+						it.key = common;
 			}
 
 			// 漫游组记录里的 SSID 跟随改名（两频段同名时按频段逐条映射）

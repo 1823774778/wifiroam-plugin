@@ -661,6 +661,9 @@ msgstr "取消"
 msgid "Leave empty to use the detected name."
 msgstr "留空则使用自动识别的名称。"
 
+msgid "Saving will also set the hostname of this device."
+msgstr "保存后会同时修改该设备的主机名。"
+
 msgid "Loading service status..."
 msgstr "正在加载服务状态……"
 
@@ -757,8 +760,14 @@ msgstr "Wi-Fi 密码"
 msgid "Leave blank to keep current password"
 msgstr "留空则保持当前密码"
 
+msgid "Leave blank to use the main router's password"
+msgstr "留空则使用主路由的密码"
+
 msgid "At least 8 characters. Leave blank to keep the current password."
 msgstr "至少 8 个字符；留空则保持当前密码。"
+
+msgid "At least 8 characters. Leave blank to use the main router's current password."
+msgstr "至少 8 个字符；留空则使用主路由当前密码。"
 
 msgid "Save Wi-Fi"
 msgstr "保存 Wi-Fi"

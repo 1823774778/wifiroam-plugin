@@ -54,7 +54,7 @@ return view.extend({
             style: 'width:16em',
             maxlength: '64',
             autocomplete: 'new-password',
-            placeholder: _('Leave blank to keep current password'),
+            placeholder: _('Leave blank to use the main router\'s password'),
         });
         var unifiedBox = E('div', { class: 'wr-band-group' }, [
             E('h4', {}, _('Main Network')),
@@ -65,7 +65,7 @@ return view.extend({
                 E(
                     'div',
                     { class: 'wr-hint' },
-                    _('At least 8 characters. Leave blank to keep the current password.'),
+                    _('At least 8 characters. Leave blank to use the main router\'s current password.'),
                 ),
             ]),
         ]);
@@ -90,7 +90,7 @@ return view.extend({
                 style: 'width:16em',
                 maxlength: '64',
                 autocomplete: 'new-password',
-                placeholder: _('Leave blank to keep current password'),
+                placeholder: _('Leave blank to use the main router\'s password'),
             });
             bandInputs.push({ band: b, nameEl: nameEl, keyEl: keyEl });
             splitKids.push(
@@ -106,7 +106,7 @@ return view.extend({
                         E(
                             'div',
                             { class: 'wr-hint' },
-                            _('At least 8 characters. Leave blank to keep the current password.'),
+                            _('At least 8 characters. Leave blank to use the main router\'s current password.'),
                         ),
                     ]),
                 ]),
