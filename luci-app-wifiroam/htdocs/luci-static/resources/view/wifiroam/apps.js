@@ -2161,7 +2161,7 @@ return view.extend({
             ),
             E(
                 'a',
-                { class: 'wr-apps-link', href: '#/admin/mesh/management/advanced' },
+                { class: 'wr-apps-link', href: L.url('admin/mesh/management/advanced') },
                 _('Go to Advanced Settings'),
             ),
             E(
@@ -2206,7 +2206,7 @@ return view.extend({
         actions.push(
             E(
                 'a',
-                { class: 'btn cbi-button', href: '#/admin/mesh/management/advanced' },
+                { class: 'btn cbi-button', href: L.url('admin/mesh/management/advanced') },
                 _('Advanced Settings'),
             ),
         );
