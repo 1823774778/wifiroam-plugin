@@ -77,7 +77,7 @@ const GUEST_DEFAULT_SSID = "Guest";
 const GUEST_SEC_PREFIX = "wifiroam_guest_";
 const GUEST_NFT_TABLE = "wifiroam_guest";
 // 协议/行为版本：LuCI 侧要求一致，不一致时「重启」会自动 stop+start 修复
-const DAEMON_VERSION = 24;
+const DAEMON_VERSION = 25;
 
 const ROAM_KEYS = [
 	"ieee80211r", "mobility_domain", "ft_over_ds", "ft_psk_generate_local",
@@ -93,7 +93,7 @@ let udp_sock;           // discovery socket
 let tcp_srv;            // sync listen socket
 
 // 前向声明：ucode 单遍编译不提升函数声明，使用点必须晚于绑定点
-let sap_report, push_aliases_to, push_roam_to, push_backhaul_to, push_offload_to, push_wifi_to, push_guest_to, apply_result_update, apply_backhaul_result_update, apply_wifi_result_update, apply_offload_result_update, apply_guest_result_update, ensure_token, reconfigure, conn_close, leave_all_peers, apply_role_change, sap_leave_network, relay_mode_apply, relay_mode_restore, sap_relay_ensure, roam_default_init, backhaul_selfcheck, backhaul_ifname;
+let sap_report, push_aliases_to, push_roam_to, push_backhaul_to, push_offload_to, push_wifi_to, push_guest_to, apply_result_update, apply_backhaul_result_update, apply_wifi_result_update, apply_offload_result_update, apply_guest_result_update, ensure_token, reconfigure, conn_close, leave_all_peers, apply_role_change, sap_leave_network, relay_mode_apply, relay_mode_restore, sap_relay_ensure, roam_default_init, backhaul_selfcheck, backhaul_ifname, backhaul_sta_bridge;
 // 访客网络：前向声明后置赋值函数（ucode 不提升函数声明）
 let guest_port_sync, guest_after_reload, apply_guest_local, guest_save_local, guest_tick;
 let state = {
@@ -3863,7 +3863,7 @@ backhaul_selfcheck = function(mode, ver, role, tries, force) {
 // 进桥 = 走无线回程；出桥 = 走网线（WDS 保持关联，只是不再承载数据）。
 // 原来每次切换都 wifi reload，整块射频重启 30s+、WDS 重新关联 20~60s，
 // 这正是「插网线后很久才切过去、切的过程中断网」的来源。
-function backhaul_sta_bridge(bridged) {
+backhaul_sta_bridge = function(bridged) {
 	if (state.cfg.role != "sap") return;
 	let n = backhaul_ifname();
 	if (n == "") return;
@@ -3885,7 +3885,7 @@ function backhaul_sta_bridge(bridged) {
 	let brctl = fs.access("/sbin/brctl") ? "/sbin/brctl"
 	          : (fs.access("/usr/sbin/brctl") ? "/usr/sbin/brctl" : "/sbin/brctl");
 	uloop.process(brctl, [ bridged ? "addif" : "delif", state.brdev, n ], null, done);
-}
+};
 
 // SAP 侧：有线/无线回程互斥。网线在位时 STA 保持 disabled，拔线后自动启用；
 // 重新插回网线则暂停 STA，避免二层环路。
