@@ -76,7 +76,7 @@ const GUEST_DEFAULT_SSID = "Guest";
 const GUEST_SEC_PREFIX = "wifiroam_guest_";
 const GUEST_NFT_TABLE = "wifiroam_guest";
 // 协议/行为版本：LuCI 侧要求一致，不一致时「重启」会自动 stop+start 修复
-const DAEMON_VERSION = 29;
+const DAEMON_VERSION = 30;
 
 const ROAM_KEYS = [
 	"ieee80211r", "mobility_domain", "ft_over_ds", "ft_psk_generate_local",
@@ -142,7 +142,6 @@ let state = {
 	bh_was_assoc: false,     // SAP: 上一拍 STA 是否已关联（用于识别重新入网）
 	bh_hairpin_ts: 0,        // SAP: 上次复位 hairpin 的时刻
 	bh_hot_ts: 0,            // SAP: 有网线但 FDB 还没学到 CAP 的起始时刻
-	bh_up_port: null,        // SAP: 上一拍判定到的有线回程口（连续两拍才摘桥）
 	bh_port_up: null,        // SAP: 上一拍各物理口的 carrier 状态（用于记录插拔）
 	bh_hairpin_logged: "",   // SAP/CAP: 上次记录「已关 hairpin」的接口名
 	bh_failed: {},           // 运行期自检失败（只在内存里，不写进能力缓存）
@@ -3617,7 +3616,6 @@ function apply_backhaul_local(bh, role) {
 		if (role == "sap") {
 			if (wired_before != null)
 				state.bh_wired_port = wired_before;
-			state.bh_up_port = null;
 			state.bh_port_up = null;
 			backhaul_sta_bridge(wired_before == null);
 		}
@@ -3892,10 +3890,26 @@ function backhaul_fast_tick() {
 		state.bh_wired_port = null;
 		state.bh_up_cnt = 0;
 		state.bh_hot_ts = 0;
-		state.bh_up_port = null;
 		backhaul_sta_bridge(true);
 		uloop.timer(200, backhaul_hairpin_off);
 		push_event("backhaul_link", "", "cable removed, wds sta joins bridge");
+		send_hello();
+		return;
+	}
+	// 之前判定过有线回程口、而且那根网线还在：STA 必须待在桥外。
+	// 不能只靠 ethernet_uplink_port() 的 FDB 判定：环路一形成，上级 AP 的
+	// MAC 会同时出现在 WDS 口上（它自己就是从 WDS 过来的），函数按
+	// port == bh_if 跳过，于是返回 null，STA 就再也不摘桥，环路自持——
+	// 日志里主路由每 5 秒 7 万多条 own address、连刷 6 分钟，主路由的
+	// ubus/守护进程全被拖死，子路由这边就表现为「无线回程连不上」。
+	if (state.bh_wired_port != null &&
+	    wired_port_carrier(state.bh_wired_port) == "1") {
+		state.bh_up_cnt = 0;
+		state.bh_hot_ts = 0;
+		backhaul_sta_bridge(false);
+		push_event("backhaul_link", "",
+			sprintf("wired uplink still on %s, wds sta back out of bridge",
+			        state.bh_wired_port));
 		send_hello();
 		return;
 	}
@@ -3938,15 +3952,9 @@ function backhaul_fast_tick() {
 	if (state.bh_probe_ts && now - state.bh_probe_ts < 2) return;
 	state.bh_probe_ts = now;
 	let port = ethernet_uplink_port();
-	if (port == null) { state.bh_up_port = null; return; }
-	// 网线与 WDS 并存的那几秒是二层环路，所以插线后要尽快摘桥；但 FDB 里
-	// 只要有一条旧条目就会把整台子路由的终端全断掉，而网线一直在、不拔就
-	// 永远回不了桥。折中：同一个口连续两拍（≥2s）都判定到才真正摘桥。
-	if (state.bh_up_port != port) {
-		state.bh_up_port = port;
-		log("backhaul: uplink candidate " + port + ", confirming");
-		return;
-	}
+	if (port == null) return;
+	// 网线与 WDS 并存的那一刻就是二层环路（主路由侧每秒上万条广播，
+	// 5 秒刷 7 万条 own address），判定到就立刻摘桥，不能等第二拍确认。
 	state.bh_wired_port = port;
 	state.bh_up_cnt = 0;
 	state.bh_hot_ts = 0;
