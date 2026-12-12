@@ -133,6 +133,7 @@ let state = {
 	backhaul_check_ts: 0,    // CAP: 上次无线回程离线自检时间
 	bh_migrated: false,      // 启动时是否发生过 relayd → WDS 配置迁移
 	revoked: {},             // CAP: macnorm -> ts，已被删除的子AP
+	paired_ts: 0,            // SAP: 上次配对成功的时刻（退出保护窗口）
 	steer_last: {},     // macnorm -> 上次 BSS Transition 引导时间
 	steer_tries: {},    // macnorm -> 连续引导无果次数
 	steer_low: {},      // macnorm -> 连续低于阈值的采样次数
@@ -1937,7 +1938,19 @@ function udp_send(obj) {
 		udp_sock.send(data, 0, { address: dst, port: UDP_PORT });
 }
 
+// 局域网 IP 可能被用户改到别的网段。每次 hello 前刷新一次，否则新设备
+// 在「发现新设备」里永远显示第一次搜索到的地址（改了网段也不更新）。
+function refresh_self_ip() {
+	let st = ubusc.call("network.interface.lan", "status");
+	let a = st?.["ipv4-address"]?.[0];
+	if (a?.address && a.address != state.self.ip) {
+		state.self.ip = a.address;
+		state.bcast = lan_broadcast(a.address, a.mask ?? 24);
+	}
+}
+
 function send_hello() {
+	refresh_self_ip();
 	udp_send({
 		magic: MAGIC, ver: 1, role: state.cfg.role,
 		mac: state.self.mac, ip: state.self.ip,
@@ -4082,8 +4095,15 @@ function sap_rx(req) {
 
 // 子AP 退出组网：清掉本地漫游配置并回到未组网状态。
 // CAP 重置角色时也会通过 UDP 广播触发，leave 帧丢失也能跟随退出。
-sap_leave_network = function() {
+sap_leave_network = function(force) {
 	if (state.cfg.role != "sap") return false;
+	// 刚配对完成的 30s 内忽略退出：此时子路由正在切中继 AP 模式，LAN 会
+	// 短暂变成 DHCP/无地址，旧逻辑把它当成「主路由已重置」立刻退网，于是
+	// 「加上了又掉了，还得重新加」。真被删除时 CAP 会回 revoked，带 force。
+	if (!force && state.paired_ts && time() - state.paired_ts < 30) {
+		log("ignore leave right after pairing");
+		return false;
+	}
 	state.role_ready = false;
 	// 主路由重置角色/删除本子路由时，关闭中继 AP 模式并恢复配对前接口；
 	// 普通断链不会走到这里，中继 AP 模式保持不变
@@ -4210,6 +4230,7 @@ function srv_rx(conn, req) {
 			state.cfg.token = args.token;
 			state.cfg.cap_ip = args.cap_ip ?? "";
 			state.cfg.role = "sap";
+			state.paired_ts = time();
 			save_config();
 			req.reply({ ok: true });
 			push_event("paired", "", args.cap_ip ?? "");
