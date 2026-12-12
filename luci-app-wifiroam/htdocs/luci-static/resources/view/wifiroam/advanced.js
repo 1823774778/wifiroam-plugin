@@ -299,7 +299,7 @@ return view.extend({
         return wr
             .call('set_backhaul', {
                 enabled: e.bhEnable.checked,
-                mode: 'wds',
+                mode: e.bhMode ? e.bhMode.value || 'auto' : 'auto',
                 ssid: ssid,
                 key: key,
                 device: e.bhDev.value || '',
@@ -365,14 +365,22 @@ return view.extend({
         function capText(m) {
             return (cc[m] && cc[m].reason) || _('Unavailable');
         }
-        // 回程方式固定为 WDS：不再提供下拉选择，避免选到不可用的模式。
-        var descEl = E(
-            'div',
-            { class: 'wr-hint' },
-            caps.wireless
-                ? _('WDS backhaul: the main AP runs an AP (WDS) interface and sub APs join as Client (WDS); both ends enable 4-address frames. When a sub AP has a working cable its wireless uplink leaves the bridge and traffic uses the cable automatically.')
-                : _('No wireless radio detected; only wired backhaul is available.'),
-        );
+        // 无线回程只保留 WDS：relayd 已移除，802.11s 仅保留手动写入。
+        var MODES = ['wds'];
+        function autoMode() {
+            if (!caps.wireless) return 'wired_only';
+            if (capOk('wds')) return 'wds';
+            return 'wired_only';
+        }
+        function modeLabel(m) {
+            return (
+                {
+                    mesh: _('802.11s Mesh'),
+                    wds: _('WDS'),
+                    wired_only: _('Wired only'),
+                }[m] || m
+            );
+        }
         var bhEnable = E('input', { type: 'checkbox', class: 'wr-switch-input' });
         bhEnable.checked = !!src.enabled;
         var bhSsid = E('input', {
@@ -408,6 +416,44 @@ return view.extend({
         );
         bhDev.value = src.device || '';
 
+        // 只列出本机确实可用的方式，不可用的直接不显示（避免出现灰色选项）。
+        // WDS 允许手动强制：能力探测标 risky/未通过时仍展示，
+        // 由应用后的数据面自检决定是否降级。
+        var available = MODES.filter(function (m) {
+            return capOk(m) || (m === 'wds' && caps.wireless);
+        });
+        var modeOpts = [ E('option', { value: 'auto' }, _('Auto (recommended)')) ];
+        available.forEach(function (m) {
+            modeOpts.push(E('option', { value: m }, modeLabel(m)));
+        });
+        var bhMode = E('select', { class: 'cbi-input-select' }, modeOpts);
+        var wanted = src.mode || 'auto';
+        if (wanted !== 'auto' && available.indexOf(wanted) < 0) wanted = 'auto';
+        bhMode.value = wanted;
+
+        var descEl = E('div', { class: 'wr-hint' });
+        var modeHint = E('div', { class: 'wr-hint' });
+        function refreshMode() {
+            var m = bhMode.value;
+            var am = autoMode();
+            if (m === 'auto')
+                modeHint.textContent =
+                    _('Detected mode') + ': ' + modeLabel(am) +
+                    (cc[am] ? ' — ' + capText(am) : ' — ' + _('Wired backhaul only'));
+            else modeHint.textContent = capText(m);
+            var desc =
+                m === 'mesh'
+                    ? _('Mesh backhaul: both ends must use the same channel and subnet; 802.11r is supported; single-hop throughput is roughly halved.')
+                    : m === 'wds'
+                      ? _('WDS backhaul: the main AP runs an AP (WDS) interface and sub APs join as Client (WDS); both ends enable 4-address frames. Sub APs with a working cable automatically pause the wireless uplink to avoid L2 loops. Saving restarts Wi-Fi briefly.')
+                      : m === 'wired_only'
+                        ? _('This device has no usable wireless backhaul; use a wired uplink.')
+                        : _('Automatically picks WDS → Wired only based on runtime capabilities. Saving restarts Wi-Fi briefly.');
+            descEl.textContent = desc;
+        }
+        bhMode.addEventListener('change', refreshMode);
+        refreshMode();
+
         var saveBtn = E(
             'button',
             { class: 'btn cbi-button-positive', click: L.bind(this.applyBackhaul, this) },
@@ -416,6 +462,11 @@ return view.extend({
         var rowsEl = E('div', {}, [
             E('div', { class: 'wr-form-row' }, [
                 E('label', {}, [bhEnable, ' ', _('Enable wireless backhaul')]),
+            ]),
+            E('div', { class: 'wr-form-row' }, [
+                E('label', {}, _('Backhaul mode')),
+                bhMode,
+                modeHint,
             ]),
             E('div', { class: 'wr-form-row' }, [E('label', {}, _('Backhaul SSID')), bhSsid]),
             E('div', { class: 'wr-form-row' }, [E('label', {}, _('Backhaul key')), bhKey]),
@@ -433,6 +484,7 @@ return view.extend({
         }
         this.els = this.els || {};
         this.els.bhEnable = bhEnable;
+        this.els.bhMode = bhMode;
         this.els.bhSsid = bhSsid;
         this.els.bhKey = bhKey;
         this.els.bhDev = bhDev;

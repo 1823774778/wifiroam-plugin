@@ -1,9 +1,3 @@
-msgid "Pair all"
-msgstr "全部添加"
-
-msgid "Pairing requested"
-msgstr "已发起配对"
-
 msgid ""
 msgstr ""
 "Project-Id-Version: luci-app-wifiroam\n"
