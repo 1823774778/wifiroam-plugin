@@ -75,7 +75,7 @@ const GUEST_DEFAULT_SSID = "Guest";
 const GUEST_SEC_PREFIX = "wifiroam_guest_";
 const GUEST_NFT_TABLE = "wifiroam_guest";
 // 协议/行为版本：LuCI 侧要求一致，不一致时「重启」会自动 stop+start 修复
-const DAEMON_VERSION = 27;
+const DAEMON_VERSION = 28;
 
 const ROAM_KEYS = [
 	"ieee80211r", "mobility_domain", "ft_over_ds", "ft_psk_generate_local",
@@ -3459,7 +3459,11 @@ function backhaul_ifname() {
 	let st = ubusc.call("network.wireless", "status") ?? {};
 	for (let rname, r in st)
 		for (let i, ifc in r.interfaces ?? {})
-			if (ifc.section == BACKHAUL_SECTION) return ifc.ifname;
+			if (ifc.section == BACKHAUL_SECTION && ifc.ifname)
+				return ifc.ifname;
+	// 接口还没建起来时 network.wireless status 里的 ifname 是 null，
+	// 直接返回会让调用方拼出 "ip link set dev null nomaster"（日志里
+	// ip: can't find device 'null'），桥状态从此判错。
 	return "";
 }
 
@@ -3777,7 +3781,7 @@ function backhaul_phys_ports() {
 
 backhaul_sta_bridge = function(bridged) {
 	let n = backhaul_ifname();
-	if (n == "") return;
+	if (n == "" || n == "null") return;
 	let brdev = state.brdev;
 	let done = function(res) {
 		log(sprintf("backhaul: wds sta %s rc=%s",
@@ -3825,7 +3829,7 @@ function backhaul_fast_tick() {
 	let bh = current_backhaul_cfg();
 	if (!bh.enabled) return;
 	let n = backhaul_ifname();
-	if (n == "") return;
+	if (n == "" || n == "null") return;
 	let bridged = fs.access("/sys/class/net/" + state.brdev + "/brif/" + n);
 	let now = time();
 	if (!bridged) {
