@@ -42,7 +42,8 @@ const BACKHAUL_DEFAULT_SSID = "wifiroam-bh";
 const BACKHAUL_CAPS_PATH = ALIAS_DIR + "/caps.json";
 const BACKHAUL_MODES = [ "auto", "mesh", "wds" ];
 // 能力探测逻辑版本：升级探测规则后旧 caps.json 必须失效重算
-const CAPS_VER = 7;
+// v8：运行期自检失败不再写进缓存，旧缓存里被误标成 wds 不可用的必须重算
+const CAPS_VER = 8;
 // 配对时改中继 AP 模式前的接口备份，退出组网时据此恢复
 const RELAY_BACKUP_PATH = ALIAS_DIR + "/relay_backup.json";
 
@@ -75,7 +76,7 @@ const GUEST_DEFAULT_SSID = "Guest";
 const GUEST_SEC_PREFIX = "wifiroam_guest_";
 const GUEST_NFT_TABLE = "wifiroam_guest";
 // 协议/行为版本：LuCI 侧要求一致，不一致时「重启」会自动 stop+start 修复
-const DAEMON_VERSION = 28;
+const DAEMON_VERSION = 29;
 
 const ROAM_KEYS = [
 	"ieee80211r", "mobility_domain", "ft_over_ds", "ft_psk_generate_local",
@@ -138,8 +139,14 @@ let state = {
 	bh_ports_ts: 0,
 	bh_probe_ts: 0,          // SAP: 上次完整 FDB 判定的时刻（限速 2s）
 	bh_reassoc_ts: 0,        // SAP: 上次检查 STA 关联状态的时刻
+	bh_was_assoc: false,     // SAP: 上一拍 STA 是否已关联（用于识别重新入网）
 	bh_hairpin_ts: 0,        // SAP: 上次复位 hairpin 的时刻
 	bh_hot_ts: 0,            // SAP: 有网线但 FDB 还没学到 CAP 的起始时刻
+	bh_up_port: null,        // SAP: 上一拍判定到的有线回程口（连续两拍才摘桥）
+	bh_port_up: null,        // SAP: 上一拍各物理口的 carrier 状态（用于记录插拔）
+	bh_hairpin_logged: "",   // SAP/CAP: 上次记录「已关 hairpin」的接口名
+	bh_failed: {},           // 运行期自检失败（只在内存里，不写进能力缓存）
+	steer_assoc: {},    // macnorm -> 本次关联的起始时刻（自己计时，不看 hostapd）
 	steer_last: {},     // macnorm -> 上次 BSS Transition 引导时间
 	steer_tries: {},    // macnorm -> 连续引导无果次数
 	steer_low: {},      // macnorm -> 连续低于阈值的采样次数
@@ -753,6 +760,15 @@ function detect_uplink() {
 	    (current_backhaul_cfg().enabled && bh_bridged)))
 		return { type: "wireless", port: wl.port, gw, ssid: wl.ssid,
 		         bssid: wl.bssid, rssi: wl.rssi };
+	// SAP 且回程已启用、本机也没记录到有线回程口：这就是无线回程。
+	// iw 偶发读不到关联状态时 wireless_uplink() 会返回 null，落到下面
+	// 的 br-lan 判断就成了 "wired"——CAP 会因此认为这个成员不是无线
+	// 回程，既画错拓扑，又会触发无意义的强制自检把 wds 标记成不可用。
+	if (state.cfg.role == "sap" && current_backhaul_cfg().enabled &&
+	    state.bh_wired_port == null)
+		return { type: "wireless", port: wl?.port ?? null, gw,
+		         ssid: wl?.ssid ?? null, bssid: wl?.bssid ?? null,
+		         rssi: wl?.rssi ?? null };
 	return { type: wireless ? "wireless" : "wired", port: dev, gw };
 }
 
@@ -3388,14 +3404,14 @@ function backhaul_caps(force) {
 	return caps;
 }
 
-function backhaul_caps_mark(mode, reason) {
-	let caps = backhaul_caps(false);
-	if (caps.caps && type(caps.caps[mode]) == "object") {
-		caps.caps[mode].ok = false;
-		caps.caps[mode].reason = reason;
-		fs.mkdir(ALIAS_DIR);
-		fs.writefile(BACKHAUL_CAPS_PATH, sprintf("%J", caps));
-	}
+// 运行期自检失败只记在内存里，绝不写进 caps.json。
+// 一次自检失败往往只是「成员正在重启 / 还没拿到 DHCP / iw 读不到关联」，
+// 不代表这台设备不支持 WDS。旧实现把 ok=false 落盘，下一次 apply 按
+// auto 选模式时 wds 已不可用，于是直接删掉 wifiroam_bh——子路由当场
+// 断网一次，而且因为缓存 key（内核/驱动/包签名）没变，重启也修不回来。
+function backhaul_runtime_fail(mode, reason) {
+	state.bh_failed[mode] = { ts: time(), reason };
+	log(sprintf("backhaul: runtime check failed for %s: %s", mode, reason));
 }
 
 function backhaul_mode_ok(caps, mode) {
@@ -3601,6 +3617,8 @@ function apply_backhaul_local(bh, role) {
 		if (role == "sap") {
 			if (wired_before != null)
 				state.bh_wired_port = wired_before;
+			state.bh_up_port = null;
+			state.bh_port_up = null;
 			backhaul_sta_bridge(wired_before == null);
 		}
 		uloop.timer(500, backhaul_hairpin_off);
@@ -3670,15 +3688,19 @@ backhaul_selfcheck = function(mode, ver, role, tries, force) {
 	if (role == "sap") {
 		// 网线在位时 STA 被 backhaul_tick 主动禁用，此时无法自检也不应判失败
 		if (ethernet_uplink_port()) return;
-	} else if (!force) {
-		// CAP：没有已认证成员，或成员全部走有线时都无法验证无线链路
+	} else {
+		// CAP：没有已认证成员，或成员全部走有线时都无法验证无线链路。
+		// 强制自检（force）同样要有人在线上——一个成员都没关联时
+		// station dump 必然是空的，判失败只能说明「没人在线」，判不出
+		// WDS 到底行不行。
 		let has_peer = false, need_wireless = false;
 		for (let mn, p in state.peers) {
 			if (!p.authed) continue;
 			has_peer = true;
 			if ((p.info?.uplink?.type ?? "") != "wired") need_wireless = true;
 		}
-		if (!has_peer || !need_wireless) return;
+		if (!has_peer) return;
+		if (!force && !need_wireless) return;
 	}
 	let ifname = backhaul_ifname();
 	let ok = false;
@@ -3716,16 +3738,18 @@ backhaul_selfcheck = function(mode, ver, role, tries, force) {
 		return;
 	}
 	// mesh 接口迟迟建不出来说明驱动/固件不支持（如 ath11k+NSS 报 -95），
-	// 20s 后提前判定失败；关联类超时则给到约 60s。
+	// 20s 后提前判定失败；关联类超时给到约 120s——子路由重启后自己的
+	// DHCP 就要 30~60s 才能拿到租约（日志：discover 到 lease 用了 83s），
+	// 60s 的窗口会在数据面刚起来时就把回程判死。
 	let mesh_noiface = mode == "mesh" && ifname == "" && tries >= 4;
-	if (!mesh_noiface && tries < 12) {
+	if (!mesh_noiface && tries < 24) {
 		uloop.timer(5000, function() {
 			backhaul_selfcheck(mode, ver, role, tries + 1);
 		});
 		return;
 	}
 	let reason = sprintf("运行时自检失败（%s）", mode);
-	backhaul_caps_mark(mode, reason);
+	backhaul_runtime_fail(mode, reason);
 	log("backhaul selfcheck failed: " + mode);
 	push_event("backhaul_fallback", "",
 		sprintf("%s failed: %s", mode, reason));
@@ -3812,8 +3836,14 @@ backhaul_hairpin_off = function() {
 	if (n == "") return;
 	let p = "/sys/class/net/" + n + "/brport/hairpin_mode";
 	try {
-		if (trim(fs.readfile(p) ?? "") == "1")
+		if (trim(fs.readfile(p) ?? "") == "1") {
 			fs.writefile(p, "0");
+			// 每个接口只记一次，方便下轮日志确认到底有没有关掉
+			if (state.bh_hairpin_logged != n) {
+				state.bh_hairpin_logged = n;
+				log("backhaul: cleared bridge hairpin on " + n);
+			}
+		}
 	} catch (e) {}
 };
 
@@ -3850,10 +3880,19 @@ function backhaul_fast_tick() {
 				if (!state.bh_hot_ts) state.bh_hot_ts = now;
 				if (now - state.bh_hot_ts < 8) return;
 			}
-		} else if (wired_port_carrier(p) != "0") return;
+		} else {
+			let c = wired_port_carrier(p);
+			// 端口还在、只是读不到 carrier（VLAN/bond 之类）：继续等。
+			// 端口已经不在了（改名/被删）时不能继续等，否则会永远停在
+			// 「有线回程」，WDS 一直不回桥，子路由彻底断网。
+			if (c != null || fs.access("/sys/class/net/" + p)) {
+				if (c != "0") return;
+			}
+		}
 		state.bh_wired_port = null;
 		state.bh_up_cnt = 0;
 		state.bh_hot_ts = 0;
+		state.bh_up_port = null;
 		backhaul_sta_bridge(true);
 		uloop.timer(200, backhaul_hairpin_off);
 		push_event("backhaul_link", "", "cable removed, wds sta joins bridge");
@@ -3864,23 +3903,50 @@ function backhaul_fast_tick() {
 	// ifup 让它重新关联；否则会一直"桥接成功但没网"。
 	if (!state.bh_reassoc_ts || now - state.bh_reassoc_ts > 5) {
 		state.bh_reassoc_ts = now;
-		if (!backhaul_sta_associated()) {
+		let assoc = backhaul_sta_associated();
+		if (!assoc) {
+			state.bh_was_assoc = false;
 			log("backhaul: wds sta not associated, ifup " + BACKHAUL_SECTION);
 			uloop.process("/sbin/ifup", [ BACKHAUL_SECTION ], null, function() {});
+		} else if (!state.bh_was_assoc) {
+			// 关联刚建立（开机/重连）：netifd 早在 STA 入桥之前就拉起了
+			// lan 的 DHCP 客户端，第一次 discover 是打空的，之后要等它自己
+			// 的下一次重试——日志里从 discover 到拿到租约用了 83s，用户看到
+			// 的就是"重启后要等很久才能上网"。关联一建立就主动补一次 ifup。
+			state.bh_was_assoc = true;
+			let st = ubusc.call("network.interface.lan", "status") ?? {};
+			if ((st?.["ipv4-address"]?.[0]?.address ?? "") == "") {
+				log("backhaul: wds sta associated, lan has no ip, ifup lan");
+				uloop.process("/sbin/ifup", [ "lan" ], null, function() {});
+			}
 		}
 	}
 	if (!state.bh_hairpin_ts || now - state.bh_hairpin_ts > 10) {
 		state.bh_hairpin_ts = now;
 		backhaul_hairpin_off();
 	}
-	let hot = false;
+	// 物理口 carrier 跳变：新插网线时留一行日志，方便把「设备很久拿不到
+	// IP」和具体端口、时间对上；顺带算出这一拍有没有口带电。
+	let up_now = {};
 	for (let p in backhaul_phys_ports())
-		if (wired_port_carrier(p) == "1") { hot = true; break; }
-	if (!hot) return;
+		if (wired_port_carrier(p) == "1") up_now[p] = true;
+	for (let p in keys(up_now))
+		if (!((state.bh_port_up ?? {})[p] ?? false))
+			log(sprintf("backhaul: port %s link up (wds sta bridged)", p));
+	state.bh_port_up = up_now;
+	if (!length(keys(up_now))) return;
 	if (state.bh_probe_ts && now - state.bh_probe_ts < 2) return;
 	state.bh_probe_ts = now;
 	let port = ethernet_uplink_port();
-	if (port == null) return;
+	if (port == null) { state.bh_up_port = null; return; }
+	// 网线与 WDS 并存的那几秒是二层环路，所以插线后要尽快摘桥；但 FDB 里
+	// 只要有一条旧条目就会把整台子路由的终端全断掉，而网线一直在、不拔就
+	// 永远回不了桥。折中：同一个口连续两拍（≥2s）都判定到才真正摘桥。
+	if (state.bh_up_port != port) {
+		state.bh_up_port = port;
+		log("backhaul: uplink candidate " + port + ", confirming");
+		return;
+	}
 	state.bh_wired_port = port;
 	state.bh_up_cnt = 0;
 	state.bh_hot_ts = 0;
@@ -3895,6 +3961,12 @@ function backhaul_fast_tick() {
 function backhaul_tick() {
 	let bh = current_backhaul_cfg();
 	if (!bh.enabled) return;
+	// 回程口在网桥里的 hairpin 必须一直关着：开着时对端会把本机广播原路
+	// 送回来（日志里每 5s 两条 br-lan: received packet on phy0-sta0 /
+	// phy0-ap1 with own address as source address），空口白吃一遍、FDB 被
+	// 搅乱，DHCP 这类广播也会被复制。CAP 侧以前只在 wifi reload 后 500ms
+	// 关一次，那时桥端口常常还没建出来，等于从来没关过。
+	backhaul_hairpin_off();
 	if (state.cfg.role == "cap") {
 		// 成员 AP 全部离线或都走有线时，CAP 的无线回程可能已经失效
 		// （例如成员拔线后无线方式起不来）。定期强制自检，让两端按
@@ -3916,57 +3988,9 @@ function backhaul_tick() {
 		backhaul_selfcheck(m, bh.config_ver, "cap", 0, true);
 		return;
 	}
-	backhaul_hairpin_off();
-	if (state.cfg.role != "sap") return;
-	let cur = uci.cursor();
-	cur.load("wireless");
-	if (cur.get("wireless", BACKHAUL_SECTION) == null) return;
-	// SAP 的有线/无线切换由 1s 的 backhaul_fast_tick 负责，这里只做兜底：
-	// 两边都切会在同一秒里摘桥/回桥各来一次，日志成对刷、状态来回抖。
-	if (state.cfg.role == "sap") return;
-	let wired_port = ethernet_uplink_port();
-	let want = wired_port ? "1" : "0";
-	let n = backhaul_ifname();
-	if (n == "") return;
-	if (wired_port != null) state.bh_wired_port = wired_port;
-	let bridged = fs.access("/sys/class/net/" + state.brdev + "/brif/" + n) ? true : false;
-	// 上联口保持 enabled，有线/无线只切它是否在 br-lan 里，不再 wifi reload
-	if (bridged == (want == "0")) {
-		state.bh_up_want = want;
-		state.bh_up_cnt = 0;
-		return;
-	}
-	state.bh_up_want ??= want;
-	if (state.bh_up_want != want) {
-		state.bh_up_want = want;
-		state.bh_up_cnt = 0;
-		return;
-	}
-	state.bh_up_cnt = int(state.bh_up_cnt ?? 0) + 1;
-	// 插网线第一拍就切（网线与 WDS 并存是环形广播）；回无线两拍防抖
-	let need = (want == "1") ? 1 : 2;
-	if (state.bh_up_cnt < need) return;
-	if (time() - (state.bh_switch_ts ?? 0) < 10) return;
-	state.bh_up_cnt = 0;
-	state.bh_switch_ts = time();
-	if (want == "1") {
-		backhaul_sta_bridge(false);
-		state.bh_wired_port = wired_port;
-	} else {
-		backhaul_sta_bridge(true);
-		state.bh_ip_refreshed = false;
-		let b = current_backhaul_cfg();
-		let m = b.active_mode != "" ? b.active_mode
-		          : (b.mode != "auto" ? b.mode : "");
-		if (m != "" && m != "wired_only")
-			uloop.timer(6000, function() {
-				backhaul_selfcheck(m, b.config_ver, "sap", 0);
-			});
-	}
-	push_event("backhaul_link", "",
-		want == "1"
-			? sprintf("wired uplink detected on %s, wds sta leaves bridge", wired_port)
-			: "cable removed, wds sta joins bridge");
+	// SAP 的有线/无线切换全部由 1s 的 backhaul_fast_tick 负责：两边都切
+	// 会在同一秒里摘桥/回桥各来一次，日志成对刷、状态来回抖。
+	return;
 }
 
 // --------------------------------------------------------------- prechecks
@@ -5764,9 +5788,28 @@ function steer_tick() {
 	let stations = wifi_stations(ifaces);
 	let stmap = {};
 	for (let s in stations) stmap[s.mn] = s;
+	// 谁已经有地址：租约、ARP、CAP 下发的名称表任一有记录即可。
+	// 引导一个还在等 DHCP 的终端只会让它去下一个 AP 重新排队。
+	let leases = parse_leases();
+	let neigh = parse_neigh();
 	for (let s in stations) {
 		let mn = s.mn;
 		seen[mn] = true;
+		// 关联时刻本机自己记：hostapd 的 get_clients 并不总是带
+		// connected_time，旧代码在它为 null 时直接跳过 MIN_STEER_ASSOC，
+		// 于是终端入网 1s 就被引导（日志里 AP-STA-CONNECTED 后 1~3s 必出
+		// roam_steer），DHCP 还没走完就被建议换 AP，最后被踢下线。
+		// 终端消失一拍后由函数末尾的 seen 清理重置，重新入网重新计时。
+		let assoc = state.steer_assoc[mn];
+		if (assoc == null) {
+			assoc = s.connected_time != null ? now - int(s.connected_time) : now;
+			if (assoc > now) assoc = now;
+			state.steer_assoc[mn] = assoc;
+		} else if (s.connected_time != null) {
+			// hostapd 报的在线时长比我们记的短 => 中途重新关联过
+			let host = now - int(s.connected_time);
+			if (host > assoc + 2) state.steer_assoc[mn] = assoc = host;
+		}
 		// 固定 AP 的终端完全退出自动引导：钉在本 AP 时信号再差也不迁走
 		if (pin_of(mn)) {
 			delete state.steer_tries[mn];
@@ -5785,11 +5828,34 @@ function steer_tick() {
 			delete state.steer_low[mn];
 			continue;
 		}
+		// 入网不足 MIN_STEER_ASSOC 不引导（顺便把计数清零，重新入网从 0 开始）
+		if (now - int(state.steer_assoc[mn] ?? now) < MIN_STEER_ASSOC) {
+			delete state.steer_low[mn];
+			delete state.steer_tries[mn];
+			continue;
+		}
+		if ((leases[mn]?.ip ?? "") == "" && (neigh[mn]?.ip ?? "") == "" &&
+		    (state.net_names?.[mn]?.ip ?? "") == "") {
+			delete state.steer_low[mn];
+			continue;
+		}
 		// 连续多次采样都低于阈值才动作，避免瞬时抖动导致来回引导
 		let low = int(state.steer_low[mn] ?? 0) + 1;
 		state.steer_low[mn] = low;
 		if (low < STEER_LOW_SAMPLES) continue;
-		if (s.connected_time != null && int(s.connected_time) < MIN_STEER_ASSOC) {
+		// 同 SSID、非当前 BSS 的候选列表（含其他频段与其他 AP）
+		let cand = [];
+		let cur_bssid = bssid_of[s.ifname] ?? "";
+		for (let e in pool) {
+			if ((e.ssid ?? "") != (s.ssid ?? "")) continue;
+			if (e.bssid == cur_bssid || !e.nr) continue;
+			push(cand, e.nr);
+		}
+		// 一个候选都没有就别发 BTM，更别踢：终端无处可去，收到的只会是一条
+		// "该走了"的空建议，很多终端会直接断开关联去扫别的 SSID——用户看到
+		// 的就是"卡在获取 IP 一段后自己连到别的 WiFi 上了"。
+		if (!length(cand)) {
+			delete state.steer_low[mn];
 			delete state.steer_tries[mn];
 			continue;
 		}
@@ -5814,25 +5880,18 @@ function steer_tick() {
 			}
 			continue;
 		}
-		// 同 SSID、非当前 BSS 的候选列表（含其他频段与其他 AP）
-		let cand = [];
-		let cur_bssid = bssid_of[s.ifname] ?? "";
-		for (let e in pool) {
-			if ((e.ssid ?? "") != (s.ssid ?? "")) continue;
-			if (e.bssid == cur_bssid || !e.nr) continue;
-			push(cand, e.nr);
-		}
 		try {
+			// 不能带 disassociation_imminent：hostapd 会在 timer 到期后
+			// 直接断开终端，不管它有没有真的换 AP。终端刚连上还在等 DHCP
+			// 时被这样踢掉，就会一直"正在获取 IP 地址"、最后自己换 WiFi。
+			// 先发普通 BTM 请求（建议性），连续 STEER_KICK_AFTER 次无效再踢。
 			let req = {
 				addr: maccolon(mn),
-				disassociation_imminent: true,
-				disassociation_timer: 3,
+				disassociation_imminent: false,
 				validity_period: 5,
+				abridged: true,
+				neighbors: cand,
 			};
-			if (length(cand)) {
-				req.abridged = true;
-				req.neighbors = cand;
-			}
 			ubusc.call("hostapd." + s.ifname, "bss_transition_request", req);
 			state.steer_last[mn] = now;
 			state.steer_tries[mn] = tries + 1;
@@ -5843,7 +5902,8 @@ function steer_tick() {
 			log("steer " + mn + " failed");
 		}
 	}
-	// 终端已离开本机（漫游成功/离线）：清空引导计数，避免下次关联时继承
+	// 终端已离开本机（漫游成功/离线）：清空引导计数和关联计时，
+	// 避免下次关联时继承上一次的计数和被立刻引导。
 	for (let mn in keys(state.steer_tries))
 		if (!seen[mn]) {
 			delete state.steer_tries[mn];
@@ -5852,6 +5912,8 @@ function steer_tick() {
 		}
 	for (let mn in keys(state.steer_low))
 		if (!seen[mn]) delete state.steer_low[mn];
+	for (let mn in keys(state.steer_assoc))
+		if (!seen[mn]) delete state.steer_assoc[mn];
 }
 
 // 固定 AP：把终端钉在某台 AP 上；连到别的 AP 时主动断开并短时禁入，
