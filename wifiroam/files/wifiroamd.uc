@@ -75,7 +75,7 @@ const GUEST_DEFAULT_SSID = "Guest";
 const GUEST_SEC_PREFIX = "wifiroam_guest_";
 const GUEST_NFT_TABLE = "wifiroam_guest";
 // 协议/行为版本：LuCI 侧要求一致，不一致时「重启」会自动 stop+start 修复
-const DAEMON_VERSION = 21;
+const DAEMON_VERSION = 22;
 
 const ROAM_KEYS = [
 	"ieee80211r", "mobility_domain", "ft_over_ds", "ft_psk_generate_local",
@@ -738,8 +738,14 @@ function detect_uplink() {
 	let wireless = dev && (fs.access(`/sys/class/net/${dev}/wireless`) ||
 	                       index(dev, "wlan") == 0 || index(dev, "wl") == 0);
 	let wl = wireless_uplink();
-	// 本插件托管的无线回程已关联时，回程类型以它为准（即使物理上还有网线）
-	if (wl && (wl.port == BACKHAUL_SECTION || current_backhaul_cfg().enabled))
+	// 只有 WDS 上联口真的在 br-lan 里才算无线回程：r20 起上联口一直保持
+	// enabled（只为切桥），网线在位时它仍然关联着但已被摘出桥，流量实际
+	// 走网线；只看「回程已启用」会让成员表和拓扑图永远显示「无线」。
+	let bh_if = backhaul_ifname();
+	let bh_bridged = bh_if != "" &&
+		fs.access("/sys/class/net/" + state.brdev + "/brif/" + bh_if);
+	if (wl && (wl.port == BACKHAUL_SECTION ||
+	    (current_backhaul_cfg().enabled && bh_bridged)))
 		return { type: "wireless", port: wl.port, gw, ssid: wl.ssid,
 		         bssid: wl.bssid, rssi: wl.rssi };
 	return { type: wireless ? "wireless" : "wired", port: dev, gw };
