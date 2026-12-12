@@ -77,7 +77,7 @@ const GUEST_DEFAULT_SSID = "Guest";
 const GUEST_SEC_PREFIX = "wifiroam_guest_";
 const GUEST_NFT_TABLE = "wifiroam_guest";
 // 协议/行为版本：LuCI 侧要求一致，不一致时「重启」会自动 stop+start 修复
-const DAEMON_VERSION = 26;
+const DAEMON_VERSION = 28;
 
 const ROAM_KEYS = [
 	"ieee80211r", "mobility_domain", "ft_over_ds", "ft_psk_generate_local",
@@ -137,6 +137,9 @@ let state = {
 	bh_wired_last: 0,        // SAP: 上次识别到有线回程口的时刻（抗 FDB 抖动）
 	bh_wired_port: null,     // SAP: 上次承载有线的网卡名（carrier 掉即确定拔线）
 	bh_recover_ts: 0,        // SAP: 上次兜底 ifup lan 的时刻
+	bh_ports: null,          // SAP: br-lan 物理口候选（缓存 60s）
+	bh_ports_ts: 0,
+	bh_probe_ts: 0,          // SAP: 上次完整 FDB 判定的时刻（限速 2s）
 	paired_ts: 0,            // SAP: 上次配对成功的时刻（退出保护窗口）
 	bh_fail: {},             // mode -> 连续自检失败轮数
 	mc_snoop_saved: null,    // WDS 期间关掉 br-lan 组播 snooping 前的原值
@@ -3579,6 +3582,8 @@ function apply_backhaul_local(bh, role) {
 	// 清空，回调里再查往往已经查不到 CAP 的 MAC，于是把 STA 又桥回去，
 	// 看起来就是「一开启就切无线、不管网线」。
 	let wired_before = role == "sap" ? ethernet_uplink_port() : null;
+	// reload 后 brif 列表会重建，快速 tick 的端口缓存必须失效
+	state.bh_ports = null;
 	// 已下线的模式（relayd）不再有下发分支，统一按 WDS 处理
 	if (requested != "auto" && requested != "mesh" && requested != "wds" &&
 	    requested != "wired_only")
@@ -3906,6 +3911,80 @@ backhaul_sta_bridge = function(bridged) {
 	uloop.process(brctl, [ bridged ? "addif" : "delif", state.brdev, n ], null, done);
 };
 
+// ------------------------------------------------------- 回程快速切换（1s）
+// 10s 的 backhaul_tick 反应太慢：拔线后 20~30s 才把 WDS 放回桥，这段
+// 时间子路由没有任何上行，下挂终端全部断网；插线也要十几秒才摘桥，期间
+// 网线与 WDS 并存成环。这里每秒只看 sysfs 的 carrier（不跑命令），确认
+// 状态变化后再做一次完整的 FDB 判定，切换延迟降到 1s 量级。
+function wired_port_carrier(port) {
+	if (port == null || port == "") return null;
+	try {
+		return trim(fs.readfile("/sys/class/net/" + port + "/carrier") ?? "");
+	} catch (e) {
+		return null;
+	}
+}
+
+// br-lan 里的物理口候选（缓存 60s；无线 vif / 网桥 / VLAN 排除）
+function backhaul_phys_ports() {
+	let now = time();
+	if (state.bh_ports != null && now - (state.bh_ports_ts ?? 0) < 60)
+		return state.bh_ports;
+	let list = [];
+	let out = cmd_output("ls /sys/class/net/" + state.brdev + "/brif 2>/dev/null");
+	for (let p in split(trim(out), "\n")) {
+		p = trim(p);
+		if (p == "") continue;
+		if (index(p, "phy") == 0 || index(p, "wl") == 0 ||
+		    index(p, "vap") == 0 || index(p, "br") == 0) continue;
+		if (fs.access("/sys/class/net/" + p + "/phy80211") ||
+		    fs.access("/sys/class/net/" + p + "/wireless")) continue;
+		push(list, p);
+	}
+	state.bh_ports = list;
+	state.bh_ports_ts = now;
+	return list;
+}
+
+function backhaul_fast_tick() {
+	if (state.cfg.role != "sap") return;
+	let bh = current_backhaul_cfg();
+	if (!bh.enabled) return;
+	let n = backhaul_ifname();
+	if (n == "") return;
+	let bridged = fs.access("/sys/class/net/" + state.brdev + "/brif/" + n);
+
+	// 已经在走有线：记住的那个口 carrier 掉 = 确定拔线，立刻放回桥
+	if (!bridged) {
+		let p = state.bh_wired_port;
+		if (wired_port_carrier(p) != "0") return;
+		state.bh_wired_port = null;
+		state.bh_wired_last = 0;
+		backhaul_sta_bridge(true);
+		push_event("backhaul_link", "", "cable removed, wds sta joins bridge");
+		send_hello();
+		return;
+	}
+
+	// 无线在用：只有物理口 carrier=1 才做完整判定（FDB 里找上级 AP 的
+	// MAC），且最多 2s 一次，插着普通设备时不会空跑命令。
+	let hot = false;
+	for (let p in backhaul_phys_ports())
+		if (wired_port_carrier(p) == "1") { hot = true; break; }
+	if (!hot) return;
+	let now = time();
+	if (state.bh_probe_ts && now - state.bh_probe_ts < 2) return;
+	state.bh_probe_ts = now;
+	let port = ethernet_uplink_port();
+	if (port == null) return;
+	state.bh_wired_port = port;
+	state.bh_wired_last = now;
+	backhaul_sta_bridge(false);
+	push_event("backhaul_link", "",
+		sprintf("wired uplink detected on %s, wds sta leaves bridge", port));
+	send_hello();
+}
+
 // SAP 侧：有线/无线回程互斥。网线在位时 STA 保持 disabled，拔线后自动启用；
 // 重新插回网线则暂停 STA，避免二层环路。
 function backhaul_tick() {
@@ -3937,83 +4016,15 @@ function backhaul_tick() {
 	}
 	if (state.cfg.role != "sap") return;
 	let cur = uci.cursor();
+	// SAP 的切换由 1s 的 backhaul_fast_tick 负责；这里只做兜底复位，
+	// 避免两边各判断一次、来回抖动。
 	cur.load("wireless");
 	if (cur.get("wireless", BACKHAUL_SECTION) == null) return;
-	let sta = backhaul_ifname();
-	if (sta == "") return;   // 接口由 apply 创建，这里不反复 reload
-	let bridged = fs.access("/sys/class/net/" + state.brdev + "/brif/" + sta) ? true : false;
-	// 上联口保持 enabled：有线/无线只切换它是否进桥，切换本身不再 reload
 	let dnow = cur.get("wireless", BACKHAUL_SECTION, "disabled") ?? "0";
 	if (dnow != "0") {
 		cur.set("wireless", BACKHAUL_SECTION, "disabled", "0");
 		cur.commit("wireless");
 	}
-
-	let wired_port = ethernet_uplink_port();
-	if (wired_port) {
-		state.bh_wired_last = time();
-		state.bh_wired_port = wired_port;
-	}
-	// 之前承载有线的那个口 carrier 掉了 = 确定拔线，不用再等 hold
-	let unplugged = false;
-	if (state.bh_wired_port) {
-		let c = "";
-		try {
-			c = trim(fs.readfile("/sys/class/net/" + state.bh_wired_port + "/carrier") ?? "");
-		} catch (e) {}
-		if (c == "0") unplugged = true;
-	}
-	// 环路期间同一个 MAC 会在 WDS STA 口和有线口之间来回学习，单个 tick
-	// 拿到 null 不代表网线拔了；已经走有线时窗口缩短，拔线后尽快恢复无线
-	let hold = bridged ? 90 : 15;
-	let wired_recent = state.bh_wired_last && time() - state.bh_wired_last < hold;
-	let want = (!unplugged && (wired_port || wired_recent)) ? "1" : "0";
-	if (want == "0" && unplugged) {
-		state.bh_wired_last = 0;
-		state.bh_wired_port = null;
-	}
-	// 实际状态（STA 是否在桥里）已经符合期望就不用动
-	if (bridged == (want == "0")) {
-		state.bh_up_want = want;
-		state.bh_up_cnt = 0;
-		return;
-	}
-	// 切换要连续两拍（20s）成立，避免把 FDB 抖动当成插拔；确定拔线立即切
-	state.bh_up_want ??= want;
-	if (state.bh_up_want != want) {
-		state.bh_up_want = want;
-		state.bh_up_cnt = 0;
-		return;
-	}
-	state.bh_up_cnt = int(state.bh_up_cnt ?? 0) + 1;
-	// 插网线（want=1）第一拍就切：网线与 WDS 并存是环形广播，可能把主路由
-	// 拖到重启；误判的代价只是无线断 10~20s，下一拍就会切回来。
-	// 切回无线（want=0）保留两拍确认，避免插头抖动。
-	let need = (want == "1") ? 1 : 2;
-	if (state.bh_up_cnt < need) return;
-	// 桥成员切换是瞬时的，不需要 5 分钟冷却，只留 10s 防抖
-	if (time() - (state.bh_switch_ts ?? 0) < 10) return;
-	state.bh_up_cnt = 0;
-	state.bh_switch_ts = time();
-	if (want == "1") {
-		backhaul_sta_bridge(false);
-	} else {
-		backhaul_sta_bridge(true);
-		state.bh_ip_refreshed = false;
-		// WDS 一直保持关联，重新进桥后 6s 就能验证数据面
-		let b = current_backhaul_cfg();
-		let m = b.active_mode != "" ? b.active_mode
-		          : (b.mode != "auto" ? b.mode : "");
-		if (m != "" && m != "wired_only")
-			uloop.timer(6000, function() {
-				backhaul_selfcheck(m, b.config_ver, "sap", 0);
-			});
-	}
-	push_event("backhaul_link", "",
-		want == "1"
-			? sprintf("wired uplink detected on %s, wds sta leaves bridge",
-			          wired_port ?? (state.bh_wired_port ?? "(recent)"))
-			: "cable removed, wds sta joins bridge");
 }
 
 // --------------------------------------------------------------- prechecks
@@ -6660,6 +6671,8 @@ function main() {
 	uloop.interval(TICK_INTERVAL, sap_report);
 	uloop.interval(TICK_INTERVAL, expire_tick);
 	uloop.interval(TICK_INTERVAL, backhaul_tick);
+	// 有线/无线切换走 1s 的轻量检查，拔线后 1s 内就能恢复无线回程
+	uloop.interval(1000, backhaul_fast_tick);
 	// 开机时尽快判一次：网线与 WDS 同时在线就是环形广播，越早切掉越好
 	uloop.timer(4000, backhaul_tick);
 	uloop.interval(STEER_TICK_MS, steer_tick);
