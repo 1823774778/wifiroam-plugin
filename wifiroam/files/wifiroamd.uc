@@ -75,7 +75,7 @@ const GUEST_DEFAULT_SSID = "Guest";
 const GUEST_SEC_PREFIX = "wifiroam_guest_";
 const GUEST_NFT_TABLE = "wifiroam_guest";
 // 协议/行为版本：LuCI 侧要求一致，不一致时「重启」会自动 stop+start 修复
-const DAEMON_VERSION = 21;
+const DAEMON_VERSION = 22;
 
 const ROAM_KEYS = [
 	"ieee80211r", "mobility_domain", "ft_over_ds", "ft_psk_generate_local",
@@ -134,6 +134,7 @@ let state = {
 	bh_migrated: false,      // 启动时是否发生过 relayd → WDS 配置迁移
 	bh_wired_last: 0,        // SAP: 上次识别到有线回程口的时刻（抗 FDB 抖动）
 	bh_wired_port: null,     // SAP: 上次承载有线的网卡名（carrier 掉即确定拔线）
+	bh_recover_ts: 0,        // SAP: 上次兜底 ifup lan 的时刻
 	bh_fail: {},             // mode -> 连续自检失败轮数
 	mc_snoop_saved: null,    // WDS 期间关掉 br-lan 组播 snooping 前的原值
 	revoked: {},             // CAP: macnorm -> ts，已被删除的子AP
@@ -3714,10 +3715,15 @@ function backhaul_data_ok() {
 
 // 无线回程下 netifd 可能不会因为 STA 加入网桥而重新拉起 lan；
 // 自检发现 link up 但 lan 无地址时，兜底 ifup lan。
-// 只在第 0、6 次重试时动作，避免反复 reload 形成风暴。
+// 注意：ifup lan 会给正在跑的 udhcpc 发 SIGTERM，DHCP 握手被打断后要从头
+// discover（日志里「broadcasting select … 紧接着 received SIGTERM」就是），
+// 所以只在 lan 上根本没有 DHCP 客户端时兜底，并且最多 60s 一次。
 function backhaul_recover_lan(mode, tries) {
-	if (tries != 0 && (tries % 6) != 0) return;
-	log("backhaul: lan has no IP, trying ifup lan");
+	let now = time();
+	if (state.bh_recover_ts && now - state.bh_recover_ts < 60) return;
+	if (trim(cmd_output("pidof udhcpc 2>/dev/null")) != "") return;
+	state.bh_recover_ts = now;
+	log("backhaul: lan has no IP and no dhcp client, trying ifup lan");
 	uloop.process("/sbin/ifup", [ "lan" ], null, function() {});
 }
 
@@ -3953,7 +3959,10 @@ function backhaul_tick() {
 		return;
 	}
 	state.bh_up_cnt = int(state.bh_up_cnt ?? 0) + 1;
-	let need = unplugged ? 1 : 2;
+	// 插网线（want=1）第一拍就切：网线与 WDS 并存是环形广播，可能把主路由
+	// 拖到重启；误判的代价只是无线断 10~20s，下一拍就会切回来。
+	// 切回无线（want=0）保留两拍确认，避免插头抖动。
+	let need = (want == "1") ? 1 : 2;
 	if (state.bh_up_cnt < need) return;
 	// 桥成员切换是瞬时的，不需要 5 分钟冷却，只留 10s 防抖
 	if (time() - (state.bh_switch_ts ?? 0) < 10) return;
@@ -6606,6 +6615,8 @@ function main() {
 	uloop.interval(TICK_INTERVAL, sap_report);
 	uloop.interval(TICK_INTERVAL, expire_tick);
 	uloop.interval(TICK_INTERVAL, backhaul_tick);
+	// 开机时尽快判一次：网线与 WDS 同时在线就是环形广播，越早切掉越好
+	uloop.timer(4000, backhaul_tick);
 	uloop.interval(STEER_TICK_MS, steer_tick);
 	uloop.interval(30000, neighbor_keepalive);
 	uloop.interval(TICK_INTERVAL, pin_tick);
