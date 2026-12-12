@@ -75,7 +75,7 @@ const GUEST_DEFAULT_SSID = "Guest";
 const GUEST_SEC_PREFIX = "wifiroam_guest_";
 const GUEST_NFT_TABLE = "wifiroam_guest";
 // 协议/行为版本：LuCI 侧要求一致，不一致时「重启」会自动 stop+start 修复
-const DAEMON_VERSION = 23;
+const DAEMON_VERSION = 24;
 
 const ROAM_KEYS = [
 	"ieee80211r", "mobility_domain", "ft_over_ds", "ft_psk_generate_local",
@@ -91,7 +91,7 @@ let udp_sock;           // discovery socket
 let tcp_srv;            // sync listen socket
 
 // 前向声明：ucode 单遍编译不提升函数声明，使用点必须晚于绑定点
-let sap_report, push_aliases_to, push_roam_to, push_backhaul_to, push_offload_to, push_wifi_to, push_guest_to, apply_result_update, apply_backhaul_result_update, apply_wifi_result_update, apply_offload_result_update, apply_guest_result_update, ensure_token, reconfigure, conn_close, leave_all_peers, apply_role_change, sap_leave_network, relay_mode_apply, relay_mode_restore, sap_relay_ensure, roam_default_init, backhaul_selfcheck, backhaul_sta_bridge;
+let sap_report, push_aliases_to, push_roam_to, push_backhaul_to, push_offload_to, push_wifi_to, push_guest_to, apply_result_update, apply_backhaul_result_update, apply_wifi_result_update, apply_offload_result_update, apply_guest_result_update, ensure_token, reconfigure, conn_close, leave_all_peers, apply_role_change, sap_leave_network, relay_mode_apply, relay_mode_restore, sap_relay_ensure, roam_default_init, backhaul_selfcheck, backhaul_sta_bridge, backhaul_hairpin_off;
 // 访客网络：前向声明后置赋值函数（ucode 不提升函数声明）
 let guest_port_sync, guest_after_reload, apply_guest_local, guest_save_local, guest_tick;
 let state = {
@@ -3593,6 +3593,7 @@ function apply_backhaul_local(bh, role) {
 		// SAP：网线在位时上联口不应该进桥（否则网线与 WDS 并存成环）
 		if (role == "sap")
 			backhaul_sta_bridge(wired_before == null);
+		uloop.timer(500, backhaul_hairpin_off);
 		uloop.timer(3000, function() {
 			backhaul_selfcheck(mode, ver, role, 0);
 		});
@@ -3790,6 +3791,22 @@ backhaul_sta_bridge = function(bridged) {
 	uloop.process(brctl, [ bridged ? "addif" : "delif", brdev, n ], null, done);
 };
 
+
+// WDS 上联口关闭 bridge hairpin：4addr 站口和 AP 口同时挂在 br-lan 上时，
+// 本机广播会被网桥从 AP 口再发回同一个站点，子路由不停收到「源 MAC 是
+// 自己」的帧（br-lan: received packet on phy0-sta0 with own address），
+// 白吃空口、搅乱 FDB，严重时把设备拖到重启。CAP 的隐藏 AP 与 SAP 的 STA
+// 口都要关（两边都调用，哪边先知道接口名就哪边生效）。
+backhaul_hairpin_off = function() {
+	let n = backhaul_ifname();
+	if (n == "") return;
+	let p = "/sys/class/net/" + n + "/brport/hairpin_mode";
+	try {
+		if (trim(fs.readfile(p) ?? "") == "1")
+			fs.writefile(p, "0");
+	} catch (e) {}
+};
+
 function backhaul_fast_tick() {
 	if (state.cfg.role != "sap") return;
 	let bh = current_backhaul_cfg();
@@ -3803,6 +3820,7 @@ function backhaul_fast_tick() {
 		state.bh_wired_port = null;
 		state.bh_up_cnt = 0;
 		backhaul_sta_bridge(true);
+		uloop.timer(200, backhaul_hairpin_off);
 		push_event("backhaul_link", "", "cable removed, wds sta joins bridge");
 		send_hello();
 		return;
@@ -3850,6 +3868,7 @@ function backhaul_tick() {
 		backhaul_selfcheck(m, bh.config_ver, "cap", 0, true);
 		return;
 	}
+	backhaul_hairpin_off();
 	if (state.cfg.role != "sap") return;
 	let cur = uci.cursor();
 	cur.load("wireless");
