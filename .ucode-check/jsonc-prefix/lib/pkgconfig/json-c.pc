@@ -1,0 +1,12 @@
+prefix=/workspace/.ucode-check/jsonc-prefix
+exec_prefix=/workspace/.ucode-check/jsonc-prefix
+libdir=/workspace/.ucode-check/jsonc-prefix/lib
+includedir=/workspace/.ucode-check/jsonc-prefix/include
+
+Name: json-c
+Description: A JSON implementation in C
+Version: 0.19.99
+Requires:
+Libs.private: -lm
+Libs: -L${libdir} -ljson-c
+Cflags: -I${includedir} -I${includedir}/json-c
