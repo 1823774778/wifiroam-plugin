@@ -3600,6 +3600,14 @@ function apply_backhaul_local(bh, role) {
 
 	let cur = uci.cursor();
 	cur.load("wireless");
+	// SAP 没有网线时不能降到 wired_only：那会把隐藏 AP 删掉，子路由从此
+	// 没有任何上行，只能重新配对/保存才能恢复（r27 的数据面校验就是这样
+	// 把链路弄断的）。无线是它唯一的回程，继续用 WDS。
+	if (role == "sap" && mode == "wired_only" && wired_before == null) {
+		log("backhaul: no cable on sap, keep wds instead of wired_only");
+		mode = "wds";
+		bh.mode = "auto";
+	}
 	let exists = cur.get("wireless", BACKHAUL_SECTION) != null;
 	let ver = bh.config_ver ?? 0;
 	let dev = null, band = "", ch = "";
