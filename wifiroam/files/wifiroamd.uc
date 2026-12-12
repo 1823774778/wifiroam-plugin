@@ -77,7 +77,7 @@ const GUEST_DEFAULT_SSID = "Guest";
 const GUEST_SEC_PREFIX = "wifiroam_guest_";
 const GUEST_NFT_TABLE = "wifiroam_guest";
 // 协议/行为版本：LuCI 侧要求一致，不一致时「重启」会自动 stop+start 修复
-const DAEMON_VERSION = 23;
+const DAEMON_VERSION = 24;
 
 const ROAM_KEYS = [
 	"ieee80211r", "mobility_domain", "ft_over_ds", "ft_psk_generate_local",
@@ -1052,8 +1052,13 @@ function apply_wifi_local(ssids) {
 		n++;
 	});
 	cur.commit("wireless");
+	// 用 uloop.process 起后台 reload：cmd_output 走 popen，read("all") 要等
+	// 管道 EOF，一旦子进程继承了写端就会把单线程守护进程卡住，ubus 全部
+	// 无响应，页面一直转圈。uloop.process 是真正的异步 fork。
 	if (n > 0)
-		cmd_output("( sleep 2; /sbin/wifi reload >/dev/null 2>&1 ) >/dev/null 2>&1 & echo ok");
+		uloop.process("/bin/sh",
+			[ "-c", "sleep 2; /sbin/wifi reload >/dev/null 2>&1" ], null,
+			function() {});
 	return { ok: n > 0, count: n };
 }
 
@@ -5291,19 +5296,28 @@ let api_obj = {
 			}
 			roam_rename_ssids(pairs);
 
-			let lr = apply_wifi_local(ssids);
-
+			// 先把响应发回去，再在定时器里干重活（改 UCI、后台重启无线、
+			// 逐个通道下发给成员 AP）。守护进程是单线程的，干活期间无法回
+			// ubus，先回包页面才不会一直「加载中」；前端本来就会轮询 get_wifi。
 			let results = [ { ap: state.self.mac, name: state.self.name,
-			                 ok: lr.ok, error: lr.ok ? null : "no_ap_iface" } ];
+			                 ok: null, error: null } ];
+			let targets = [];
 			for (let mn, p in state.peers) {
 				if (!p.authed) continue;
+				push(targets, mn);
 				push(results, { ap: p.mac ?? maccolon(mn),
 				                name: p.info?.name ?? p.name ?? mn,
 				                ok: null, error: "pending" });
-				push_wifi_to(mn, ssids);
 			}
 			state.last_wifi = { ts: time(), ssids: ssids, results: results };
-			return { ok: lr.ok, results: results };
+			uloop.timer(50, function() {
+				let lr = apply_wifi_local(ssids);
+				results[0].ok = lr.ok;
+				results[0].error = lr.ok ? null : "no_ap_iface";
+				for (let mn in targets)
+					push_wifi_to(mn, ssids);
+			});
+			return { ok: true, results: results };
 		},
 	},
 	// 访客网络：读取本机配置（SAP 上也返回本机值）
