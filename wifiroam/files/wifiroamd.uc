@@ -75,7 +75,7 @@ const GUEST_DEFAULT_SSID = "Guest";
 const GUEST_SEC_PREFIX = "wifiroam_guest_";
 const GUEST_NFT_TABLE = "wifiroam_guest";
 // 协议/行为版本：LuCI 侧要求一致，不一致时「重启」会自动 stop+start 修复
-const DAEMON_VERSION = 24;
+const DAEMON_VERSION = 25;
 
 const ROAM_KEYS = [
 	"ieee80211r", "mobility_domain", "ft_over_ds", "ft_psk_generate_local",
@@ -3591,8 +3591,11 @@ function apply_backhaul_local(bh, role) {
 	uloop.process("/sbin/wifi", [ "reload" ], null, function(res) {
 		log("backhaul wifi reload rc=" + res);
 		// SAP：网线在位时上联口不应该进桥（否则网线与 WDS 并存成环）
-		if (role == "sap")
+		if (role == "sap") {
+			if (wired_before != null)
+				state.bh_wired_port = wired_before;
 			backhaul_sta_bridge(wired_before == null);
+		}
 		uloop.timer(500, backhaul_hairpin_off);
 		uloop.timer(3000, function() {
 			backhaul_selfcheck(mode, ver, role, 0);
@@ -3816,7 +3819,13 @@ function backhaul_fast_tick() {
 	let bridged = fs.access("/sys/class/net/" + state.brdev + "/brif/" + n);
 	if (!bridged) {
 		let p = state.bh_wired_port;
-		if (wired_port_carrier(p) != "0") return;
+		if (p == null) {
+			// 端口没记住（daemon 重启、或由 apply 摘的桥）：重新判一次。
+			// 判不到有线说明线已经拔了，必须回桥，否则子路由彻底没网。
+			p = ethernet_uplink_port();
+			state.bh_wired_port = p;
+			if (p != null) return;
+		} else if (wired_port_carrier(p) != "0") return;
 		state.bh_wired_port = null;
 		state.bh_up_cnt = 0;
 		backhaul_sta_bridge(true);
@@ -3877,6 +3886,7 @@ function backhaul_tick() {
 	let want = wired_port ? "1" : "0";
 	let n = backhaul_ifname();
 	if (n == "") return;
+	if (wired_port != null) state.bh_wired_port = wired_port;
 	let bridged = fs.access("/sys/class/net/" + state.brdev + "/brif/" + n) ? true : false;
 	// 上联口保持 enabled，有线/无线只切它是否在 br-lan 里，不再 wifi reload
 	if (bridged == (want == "0")) {
