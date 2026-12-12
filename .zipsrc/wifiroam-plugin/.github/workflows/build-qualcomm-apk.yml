@@ -1,0 +1,54 @@
+name: Build Qualcomm APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: "OpenWrt target"
+        required: true
+        default: "qualcommax/ipq807x"
+      openwrt_version:
+        description: "OpenWrt version"
+        required: true
+        default: "25.12.6"
+      sdk_url:
+        description: "Optional SDK URL (leave empty to derive it)"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: wifiroam-qualcomm-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Qualcomm APK
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    env:
+      TARGET: ${{ inputs.target }}
+      OPENWRT_VERSION: ${{ inputs.openwrt_version }}
+      SDK_URL: ${{ inputs.sdk_url }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential gettext git gawk libncurses-dev libssl-dev \
+            python3 rsync unzip wget file xz-utils zstd zip
+
+      - name: Build Qualcomm APK
+        run: ./scripts/build-qualcomm-apk.sh
+
+      - name: Upload APK packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: wifiroam-qualcomm-apk
+          path: dist/qualcomm-apk-*/*
+          if-no-files-found: error

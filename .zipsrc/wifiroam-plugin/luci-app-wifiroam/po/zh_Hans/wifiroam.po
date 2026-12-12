@@ -1,0 +1,1490 @@
+msgid "Pair all"
+msgstr "全部添加"
+
+msgid "Pairing requested"
+msgstr "已发起配对"
+
+msgid ""
+msgstr ""
+"Project-Id-Version: luci-app-wifiroam\n"
+"PO-Revision-Date: 2026-10-23\n"
+"Last-Translator: wifiroam\n"
+"Language-Team: Chinese\n"
+"Language: zh_Hans\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=1; plural=0;\n"
+
+msgid "Network Management"
+msgstr "网络管理"
+
+msgid "Seamless Roaming"
+msgstr "无缝漫游"
+
+msgid "Network Topology"
+msgstr "网络拓扑"
+
+msgid "Clients"
+msgstr "终端设备"
+
+msgid "Roaming Settings"
+msgstr "漫游设置"
+
+msgid "Mesh Setup"
+msgstr "组网管理"
+
+msgid "Main AP"
+msgstr "主路由"
+
+msgid "Sub AP"
+msgstr "子路由"
+
+msgid "Unconfigured"
+msgstr "未组网"
+
+msgid "Role"
+msgstr "角色"
+
+msgid "Device"
+msgstr "设备"
+
+msgid "Device Name"
+msgstr "设备名称"
+
+msgid "IP"
+msgstr "IP 地址"
+
+msgid "IP Address"
+msgstr "IP 地址"
+
+msgid "MAC"
+msgstr "MAC 地址"
+
+msgid "MAC Address"
+msgstr "MAC 地址"
+
+msgid "Seamless roaming enabled"
+msgstr "无缝漫游已开启"
+
+msgid "Enabled"
+msgstr "已启用"
+
+msgid "Disabled"
+msgstr "已禁用"
+
+msgid "Refresh"
+msgstr "刷新"
+
+msgid "Wired backhaul"
+msgstr "有线回程"
+
+msgid "Wireless link"
+msgstr "无线链路"
+
+msgid "Signal good"
+msgstr "信号好"
+
+msgid "Signal fair"
+msgstr "信号一般"
+
+msgid "Signal weak"
+msgstr "信号弱"
+
+msgid "This device is a sub AP. Visit the main AP to see the full network topology."
+msgstr "本设备为子路由，请访问主路由查看完整网络拓扑。"
+
+msgid "Model"
+msgstr "型号"
+
+msgid "Firmware"
+msgstr "固件"
+
+msgid "Uptime"
+msgstr "运行时长"
+
+msgid "Backhaul"
+msgstr "回程链路"
+
+msgid "Wired"
+msgstr "有线"
+
+msgid "Wireless"
+msgstr "无线"
+
+msgid "Hostname"
+msgstr "主机名"
+
+msgid "Connection"
+msgstr "连接方式"
+
+msgid "Signal"
+msgstr "信号"
+
+msgid "TX Rate (uplink)"
+msgstr "发送速率（上行）"
+
+msgid "RX Rate (downlink)"
+msgstr "接收速率（下行）"
+
+msgid "Connected Since"
+msgstr "接入时间"
+
+msgid "Online time"
+msgstr "在线时间"
+
+msgid "Edit name"
+msgstr "编辑名称"
+
+msgid "Yesterday"
+msgstr "昨日"
+
+msgid "Last 7 days"
+msgstr "过去七天"
+
+msgid "%dh"
+msgstr "%d小时"
+
+msgid "Traffic"
+msgstr "流量"
+
+msgid "Video"
+msgstr "视频"
+
+msgid "Live"
+msgstr "直播"
+
+msgid "Social"
+msgstr "社交"
+
+msgid "Shopping"
+msgstr "购物"
+
+msgid "Music"
+msgstr "音乐"
+
+msgid "News"
+msgstr "资讯"
+
+msgid "Office"
+msgstr "办公"
+
+msgid "Games"
+msgstr "游戏"
+
+msgid "Web"
+msgstr "浏览"
+
+msgid "Note"
+msgstr "备注"
+
+msgid "Close"
+msgstr "关闭"
+
+msgid "Custom name"
+msgstr "自定义名称"
+
+msgid "Custom Name"
+msgstr "自定义名称"
+
+msgid "Save Name"
+msgstr "保存名称"
+
+msgid "Name saved"
+msgstr "名称已保存"
+
+msgid "Name"
+msgstr "名称"
+
+msgid "Save"
+msgstr "保存"
+
+msgid "Attached AP"
+msgstr "所属 AP"
+
+msgid "No clients found"
+msgstr "未发现终端设备"
+
+msgid "All APs"
+msgstr "全部 AP"
+
+msgid "Search name / IP / MAC"
+msgstr "搜索 名称 / IP / MAC"
+
+msgid "Pre-flight Checks"
+msgstr "开启前检查"
+
+msgid "Full wpad (802.11r capable)"
+msgstr "完整版 wpad（支持 802.11r）"
+
+msgid "SSID groups present on 2+ APs"
+msgstr "同名 SSID 覆盖 2 台以上 AP"
+
+msgid "Encryption consistent"
+msgstr "加密方式一致"
+
+msgid "FT-capable encryption (WPA2-PSK/WPA3-SAE)"
+msgstr "加密方式支持 FT（WPA2-PSK/WPA3-SAE）"
+
+msgid "This device is the main AP (CAP)"
+msgstr "本设备为主路由（CAP）"
+
+msgid "Roaming can only be configured on the main AP (CAP). This device has role: "
+msgstr "漫游只能在主路由（CAP）上配置。本设备角色："
+
+msgid "802.11k/v/r Seamless Roaming"
+msgstr "802.11k/v/r 无缝漫游"
+
+msgid "Enable seamless roaming"
+msgstr "启用无缝漫游"
+
+msgid "Same SSID + same password must exist on all member APs. Wired backhaul between APs is recommended."
+msgstr "所有成员 AP 需配置同名同密码的 SSID，AP 之间建议使用有线回程。"
+
+msgid "Roaming SSID groups"
+msgstr "漫游 SSID 组"
+
+msgid "No AP interfaces found. Configure Wi-Fi SSIDs first."
+msgstr "未发现 AP 无线接口，请先配置 Wi-Fi。"
+
+msgid "APs"
+msgstr "AP 数"
+
+msgid "Bands"
+msgstr "频段"
+
+msgid "Encryption"
+msgstr "加密方式"
+
+msgid "inconsistent!"
+msgstr "不一致！"
+
+msgid "FT mode"
+msgstr "FT 模式"
+
+msgid "Simple (local key derivation, WPA2-PSK)"
+msgstr "简易模式（本地派生密钥，WPA2-PSK）"
+
+msgid "Expert (sync r0kh/r1kh, supports WPA3/EAP)"
+msgstr "专家模式（同步 r0kh/r1kh，支持 WPA3/EAP）"
+
+msgid "Simple needs no key sync. Expert mode distributes FT keys to all member APs automatically."
+msgstr "简易模式无需同步密钥；专家模式自动向成员 AP 分发 FT 密钥。"
+
+msgid "FT over DS (recommended with wired backhaul)"
+msgstr "FT over DS（有线回程推荐）"
+
+msgid "802.11k neighbor report"
+msgstr "802.11k 邻居报告"
+
+msgid "802.11k beacon report"
+msgstr "802.11k 信标报告"
+
+msgid "802.11v BSS transition management"
+msgstr "802.11v BSS 切换管理"
+
+msgid "Save & Apply"
+msgstr "保存并应用"
+
+msgid "Applying"
+msgstr "应用中"
+
+msgid "Applying roaming configuration to all APs..."
+msgstr "正在向所有 AP 下发漫游配置……"
+
+msgid "Roaming configuration applied"
+msgstr "漫游配置已应用"
+
+msgid "Apply failed"
+msgstr "应用失败"
+
+msgid "Last Apply Result"
+msgstr "最近应用结果"
+
+msgid "AP"
+msgstr "AP"
+
+msgid "Result"
+msgstr "结果"
+
+msgid "Pending"
+msgstr "待确认"
+
+msgid "OK"
+msgstr "成功"
+
+msgid "Failed"
+msgstr "失败"
+
+msgid "This Device"
+msgstr "本设备"
+
+msgid "Set as Main AP (CAP)"
+msgstr "设为主路由（CAP）"
+
+msgid "Or keep it unconfigured and pair it from an existing main AP."
+msgstr "或保持未组网状态，在已有主路由上发起配对。"
+
+msgid "Reset this device to unconfigured state?"
+msgstr "确定将本设备重置为未组网状态？"
+
+msgid "Reset Role"
+msgstr "重置角色"
+
+msgid "Resetting role..."
+msgstr "正在重置角色..."
+
+msgid "Setting as main AP..."
+msgstr "正在设为主路由..."
+
+msgid "This device is now the main AP (CAP)"
+msgstr "本设备已设为主路由（CAP）"
+
+msgid "Pairing and member management are done on the main AP (CAP)."
+msgstr "配对与成员管理请在主路由（CAP）上操作。"
+
+msgid "Discovered New Devices"
+msgstr "发现新设备"
+
+msgid "No new devices found. Factory-reset / flash a device with wifiroam and connect it to the LAN."
+msgstr "未发现新设备。请将安装了 wifiroam 的设备恢复出厂/刷机后接入局域网。"
+
+msgid "Pair"
+msgstr "配对"
+
+msgid "Pairing request sent to "
+msgstr "配对请求已发送至 "
+
+msgid "Pair failed"
+msgstr "配对失败"
+
+msgid "Member APs"
+msgstr "成员 AP"
+
+msgid "No member APs yet"
+msgstr "暂无成员 AP"
+
+msgid "Remove"
+msgstr "移除"
+
+msgid "Remove this AP from the network?"
+msgstr "确定将该 AP 移出网络？"
+
+msgid "AP removed"
+msgstr "AP 已移除"
+
+msgid "Roaming Event Log"
+msgstr "漫游事件日志"
+
+msgid "Time"
+msgstr "时间"
+
+msgid "Event"
+msgstr "事件"
+
+msgid "Detail"
+msgstr "详情"
+
+msgid "No events yet"
+msgstr "暂无事件"
+
+msgid "Client joined"
+msgstr "终端接入"
+
+msgid "Client left"
+msgstr "终端离开"
+
+msgid "Roamed"
+msgstr "发生漫游"
+
+msgid "Vendor"
+msgstr "厂商"
+
+msgid "Randomized MAC"
+msgstr "随机 MAC"
+
+msgid "AP online"
+msgstr "AP 上线"
+
+msgid "AP offline"
+msgstr "AP 离线"
+
+msgid "Paired"
+msgstr "已配对"
+
+msgid "Unpaired"
+msgstr "已解除配对"
+
+msgid "Roaming applied"
+msgstr "漫游配置已下发"
+
+msgid "Connected to main AP"
+msgstr "已连接主 AP"
+
+msgid "Peer event"
+msgstr "对端事件"
+
+msgid "Cannot reach wifiroamd. Make sure the service is running."
+msgstr "无法连接 wifiroamd，请确认服务已启动。"
+
+msgid "Some APs failed to apply roaming config"
+msgstr "部分 AP 应用漫游配置失败"
+
+msgid "request rejected"
+msgstr "请求被拒绝"
+
+msgid "Plugin Service"
+msgstr "插件服务"
+
+msgid "Running"
+msgstr "运行中"
+
+msgid "Stopped"
+msgstr "已停止"
+
+msgid "Start"
+msgstr "启动"
+
+msgid "Stop"
+msgstr "停止"
+
+msgid "Restart"
+msgstr "重启"
+
+msgid "Working..."
+msgstr "处理中……"
+
+msgid "Service action applied"
+msgstr "服务操作已执行"
+
+msgid "Service action failed"
+msgstr "服务操作失败"
+
+msgid "Command failed"
+msgstr "命令执行失败"
+
+msgid "Service will start automatically on boot"
+msgstr "服务将随设备启动自动运行"
+
+msgid "Service autostart disabled"
+msgstr "已关闭服务开机自启"
+
+msgid "Start automatically on boot"
+msgstr "开机自动启动"
+
+msgid "wifiroamd is the daemon that discovers APs and applies roaming configuration."
+msgstr "wifiroamd 负责发现成员 AP 并下发漫游配置。"
+
+msgid "Cannot reach wifiroamd. Start the service above, then reload this page."
+msgstr "无法连接 wifiroamd，请先在上方启动服务，然后刷新本页。"
+
+msgid "Pre-flight checks unavailable (wifiroamd not reachable)."
+msgstr "开启前检查不可用（无法连接 wifiroamd）。"
+
+msgid "No checks available"
+msgstr "暂无检查项"
+
+msgid "This device is not the main AP. Run pre-flight checks and roaming settings on the CAP."
+msgstr "本设备不是主路由，请在主路由（CAP）上执行开启前检查与漫游设置。"
+
+msgid "(this device)"
+msgstr "（本设备）"
+
+msgid "Online"
+msgstr "在线"
+
+msgid "Offline"
+msgstr "离线"
+
+msgid "SSIDs"
+msgstr "SSID"
+
+msgid "Status"
+msgstr "状态"
+
+msgid "%d AP(s) still pending"
+msgstr "还有 %d 台 AP 待确认"
+
+msgid "Roaming trigger threshold (RSSI)"
+msgstr "漫游触发阈值（信号强度）"
+
+msgid "When a client signal drops below this level, 802.11v BSS Transition asks it to move to a better AP."
+msgstr "当终端信号低于该值时，插件通过 802.11v BSS Transition 引导其切换到更合适的 AP。"
+
+msgid "Aggressive"
+msgstr "积极"
+
+msgid "Balanced"
+msgstr "均衡"
+
+msgid "Conservative"
+msgstr "保守"
+
+msgid "Custom"
+msgstr "自定义"
+
+msgid "Wireless Backhaul"
+msgstr "无线回程"
+
+msgid "WDS backhaul: the main AP runs an AP (WDS) interface and sub APs join as Client (WDS); both ends enable 4-address frames. Sub APs with a working cable automatically pause the wireless uplink to avoid L2 loops. Saving restarts Wi-Fi briefly."
+msgstr "WDS 回程：主路由运行 AP (WDS) 接口，子路由以客户端 (WDS) 接入，两端均启用 4 地址帧；子路由有线在位时自动暂停无线上行以避免二层环路。保存后 Wi-Fi 会短暂重启。"
+
+msgid "Enable wireless backhaul"
+msgstr "启用无线回程"
+
+msgid "Backhaul SSID"
+msgstr "回程 SSID"
+
+msgid "Backhaul key"
+msgstr "回程密钥"
+
+msgid "Backhaul radio"
+msgstr "回程射频"
+
+msgid "Backhaul mode"
+msgstr "回程方式"
+
+msgid "Auto (recommended)"
+msgstr "自动（推荐）"
+
+msgid "802.11s Mesh"
+msgstr "802.11s 网状网"
+
+msgid "WDS"
+msgstr "WDS"
+
+msgid "Wired only"
+msgstr "仅有线"
+
+msgid "Detected mode"
+msgstr "探测结果"
+
+msgid "Wired backhaul only"
+msgstr "仅支持有线回程"
+
+msgid "Will still be applied and verified at runtime."
+msgstr "仍会下发并在运行时校验。"
+
+msgid "Unavailable"
+msgstr "不可用"
+
+msgid "Mesh backhaul: both ends must use the same channel and subnet; 802.11r is supported; single-hop throughput is roughly halved."
+msgstr "Mesh 回程：两端必须使用同一信道和同一网段，支持 802.11r，单跳吞吐约减半。"
+
+msgid "This device has no usable wireless backhaul; use a wired uplink."
+msgstr "本机没有可用的无线回程方式，请使用有线回程。"
+
+msgid "Automatically picks WDS → Wired only based on runtime capabilities. Saving restarts Wi-Fi briefly."
+msgstr "根据运行时能力自动选择 WDS → 仅有线。保存后 Wi-Fi 会短暂重启。"
+
+msgid "No wireless radio detected; only wired backhaul is available."
+msgstr "未检测到无线网卡，仅支持有线回程。"
+
+msgid "Wireless backhaul mode"
+msgstr "无线回程方式"
+
+msgid "Backhaul channel"
+msgstr "回程信道"
+
+msgid "Leave empty to generate automatically"
+msgstr "留空则自动生成"
+
+msgid "Auto (prefer 5 GHz)"
+msgstr "自动（优先 5GHz）"
+
+msgid "Backhaul Apply Result"
+msgstr "回程应用结果"
+
+msgid "Results reported by the main AP."
+msgstr "结果由主路由上报。"
+
+msgid "Backhaul SSID must not be empty."
+msgstr "回程 SSID 不能为空。"
+
+msgid "Backhaul configuration sent, waiting for member APs to confirm..."
+msgstr "回程配置已下发，正在等待成员 AP 确认……"
+
+msgid "Some APs did not confirm in time. Check the result table below."
+msgstr "部分 AP 未及时确认，请查看下方结果表。"
+
+msgid "Some APs failed to apply backhaul config"
+msgstr "部分 AP 应用回程配置失败"
+
+msgid "Wireless backhaul applied to all APs"
+msgstr "无线回程已应用到所有 AP"
+
+msgid "Steering requested"
+msgstr "已请求引导切换"
+
+msgid "Backhaul applied"
+msgstr "回程配置已下发"
+
+msgid "Backhaul link changed"
+msgstr "回程链路变更"
+
+msgid "Click to dismiss"
+msgstr "点击关闭"
+
+msgid "802.11r fast transition (R)"
+msgstr "802.11r 快速切换（R）"
+
+msgid "When disabled, only 802.11k neighbor reports and 802.11v steering are used (no FT handover)."
+msgstr "关闭后仅使用 802.11k 邻居报告与 802.11v 引导，不再做快速切换（FT）。"
+
+msgid "R / K / V"
+msgstr "R / K / V"
+
+msgid "Effective"
+msgstr "已生效"
+
+msgid "Not effective"
+msgstr "未生效"
+
+msgid "Refreshing..."
+msgstr "刷新中……"
+
+msgid "Topology refreshed"
+msgstr "拓扑已刷新"
+
+msgid "Refresh failed"
+msgstr "刷新失败"
+
+msgid "Updated"
+msgstr "更新于"
+
+msgid "Rename"
+msgstr "重命名"
+
+msgid "Cancel"
+msgstr "取消"
+
+msgid "Leave empty to use the detected name."
+msgstr "留空则使用自动识别的名称。"
+
+msgid "Saving will also set the hostname of this device."
+msgstr "保存后会同时修改该设备的主机名。"
+
+msgid "Loading service status..."
+msgstr "正在加载服务状态……"
+
+msgid "Loading pre-flight checks..."
+msgstr "正在加载开启前检查……"
+
+msgid "Loading wireless backhaul settings..."
+msgstr "正在加载无线回程设置……"
+
+msgid "The running version was outdated and has been repaired automatically."
+msgstr "运行中的版本落后，已自动完成修复。"
+
+msgid "The running wifiroamd version does not match this LuCI app. Click Restart to repair automatically."
+msgstr "运行中的 wifiroamd 版本与当前界面不一致，点击「重启」可自动修复。"
+
+msgid "Version mismatch persists after repair. Please update the plugin packages."
+msgstr "自动修复后版本仍不一致，请更新插件软件包。"
+
+msgid "Enable"
+msgstr "启用"
+
+msgid "Application"
+msgstr "应用"
+
+msgid "Today"
+msgstr "今日"
+
+msgid "Total"
+msgstr "累计"
+
+msgid "Access"
+msgstr "访问"
+
+msgid "Allowed"
+msgstr "允许"
+
+msgid "Blocked"
+msgstr "禁止"
+
+msgid "Saved"
+msgstr "已保存"
+
+msgid "unknown"
+msgstr "未知错误"
+
+msgid "Cannot reach wifiroamd"
+msgstr "无法连接 wifiroamd 服务"
+
+msgid "Hardware Acceleration (flow offloading)"
+msgstr "硬件加速（flow offloading）"
+
+msgid "Enable flow offloading"
+msgstr "启用 flow offloading"
+
+msgid "Offloads established connections to the flowtable for higher forwarding throughput. Turn it off if some traffic cannot be handled correctly."
+msgstr "已建立的连接交由 flowtable 转发以提升转发性能；若出现部分流量处理异常，请关闭此功能。"
+
+msgid "Applies to all paired APs."
+msgstr "对所有已配对的 AP 生效。"
+
+msgid "Currently on"
+msgstr "当前已开启"
+
+msgid "Currently off"
+msgstr "当前已关闭"
+
+msgid "Hardware acceleration enabled"
+msgstr "已开启硬件加速"
+
+msgid "Hardware acceleration disabled"
+msgstr "已关闭硬件加速"
+
+msgid "Hardware acceleration is controlled by the main AP."
+msgstr "硬件加速由主路由统一控制。"
+
+msgid "Expand"
+msgstr "展开"
+
+msgid "Collapse"
+msgstr "收起"
+
+msgid "Wireless Settings"
+msgstr "无线设置"
+
+msgid "Wi-Fi Settings"
+msgstr "Wi-Fi 设置"
+
+msgid "Wi-Fi Name (SSID)"
+msgstr "Wi-Fi 名称（SSID）"
+
+msgid "Wi-Fi Password"
+msgstr "Wi-Fi 密码"
+
+msgid "Leave blank to keep current password"
+msgstr "留空则保持当前密码"
+
+msgid "Leave blank to use the main router's password"
+msgstr "留空则使用主路由的密码"
+
+msgid "At least 8 characters. Leave blank to keep the current password."
+msgstr "至少 8 个字符；留空则保持当前密码。"
+
+msgid "At least 8 characters. Leave blank to use the main router's current password."
+msgstr "至少 8 个字符；留空则使用主路由当前密码。"
+
+msgid "Save Wi-Fi"
+msgstr "保存 Wi-Fi"
+
+msgid "Wi-Fi settings can only be changed on the main AP."
+msgstr "Wi-Fi 设置只能在主路由上修改。"
+
+msgid "Applies to all paired APs. Radios restart after saving, clients will reconnect."
+msgstr "对所有已配对的 AP 生效；保存后无线会重启，终端需要重新连接。"
+
+msgid "Last result"
+msgstr "最近结果"
+
+msgid "SSID must be 1-32 characters"
+msgstr "SSID 长度需为 1–32 个字符"
+
+msgid "Password must be at least 8 characters"
+msgstr "密码至少需要 8 个字符"
+
+msgid "Only the main AP can change Wi-Fi settings"
+msgstr "仅主路由可以修改 Wi-Fi 设置"
+
+msgid "Wi-Fi updated. Radios restart in a few seconds, clients will reconnect."
+msgstr "Wi-Fi 已更新，无线将在几秒后重启，终端需要重新连接。"
+
+msgid "Applying..."
+msgstr "应用中……"
+
+msgid "Multi-band unified"
+msgstr "多频合一"
+
+msgid "Main Network"
+msgstr "主人网络"
+
+msgid "2.4G and 5G networks use the same name and password; clients automatically connect to the best band."
+msgstr "2.4G 和 5G 无线网络使用相同的名称和密码，终端连接时会自动选择最佳频段。"
+
+msgid "Clients will not automatically switch to the best of the 2.4G and 5G networks."
+msgstr "上网设备不会自动加入 2.4G、5G 中最优的无线网络。"
+
+msgid "Guest Network"
+msgstr "访客网络"
+
+msgid "Speed Limit"
+msgstr "网速限制"
+
+msgid "Allowed Time"
+msgstr "开放时间"
+
+msgid "Allow access to internal network"
+msgstr "允许访客访问内网资源"
+
+msgid "Unlimited"
+msgstr "不限制"
+
+msgid "All day"
+msgstr "全天"
+
+msgid "Custom time window"
+msgstr "指定时段"
+
+msgid "Downstream limit for each guest device."
+msgstr "每台访客设备的下行速度上限。"
+
+msgid "The guest SSID is turned off outside this window."
+msgstr "开放时间之外，访客 Wi-Fi 会自动关闭。"
+
+msgid "Off by default: guests can access the internet only."
+msgstr "默认关闭：访客只能访问互联网，无法访问内网设备。"
+
+msgid "Guest network is currently closed (outside the allowed time window)."
+msgstr "访客网络当前已关闭（不在开放时间内）。"
+
+msgid "Save Guest Network"
+msgstr "保存访客网络"
+
+msgid "Guest network can only be changed on the main AP."
+msgstr "访客网络只能在主路由上修改。"
+
+msgid "Applies to all paired APs. The guest SSID restarts after saving."
+msgstr "对所有已配对的 AP 生效；保存后访客 Wi-Fi 会重启。"
+
+msgid "Please set a Wi-Fi password for the guest network"
+msgstr "请为访客网络设置 Wi-Fi 密码"
+
+msgid "Only the main AP can change guest network settings"
+msgstr "仅主路由可以修改访客网络设置"
+
+msgid "Invalid time window"
+msgstr "开放时间段无效"
+
+msgid "Guest network updated. The guest SSID restarts in a few seconds."
+msgstr "访客网络已更新，访客 Wi-Fi 将在几秒后重启。"
+
+msgid "Advanced Settings"
+msgstr "高级设置"
+
+msgid "Back to Wireless Settings"
+msgstr "返回无线设置"
+
+msgid "Pre-flight checks, member APs, 802.11k/v/r seamless roaming and wireless backhaul are in Advanced Settings."
+msgstr "开启前检查、成员 AP、802.11k/v/r 无缝漫游与无线回程已移至高级设置。"
+
+msgid "Pre-flight checks and roaming settings are only needed for advanced multi-AP tuning."
+msgstr "开启前检查与漫游参数仅在多 AP 高级调优时需要修改。"
+
+msgid "Cannot reach wifiroamd. Start the service on the Wireless Settings page, then reload this page."
+msgstr "无法连接 wifiroamd，请先在无线设置页启动服务，然后刷新本页。"
+
+msgid "Send"
+msgstr "发送"
+
+msgid "Receive"
+msgstr "接收"
+
+msgid "Real-time send speed"
+msgstr "实时发送速度"
+
+msgid "Real-time receive speed"
+msgstr "实时接收速度"
+
+
+msgid "Open (no password)"
+msgstr "开放网络（无密码）"
+
+msgid "No password (open network)"
+msgstr "无密码（开放网络）"
+
+msgid "Please set a Wi-Fi password, or tick \"Open (no password)\""
+msgstr "请设置 Wi-Fi 密码，或勾选「开放网络（无密码）」"
+
+msgid "%d online / %d total"
+msgstr "%d 台在线 / 共 %d 台"
+
+msgid "%d recognized MACs"
+msgstr "已识别 %d 个 MAC"
+
+msgid "Allowed now"
+msgstr "当前允许"
+
+msgid "Auto (no pin)"
+msgstr "自动（不固定）"
+
+msgid "Blocked hours"
+msgstr "禁止上网时段"
+
+msgid "Blocked now"
+msgstr "当前已禁止"
+
+msgid "Configuration sent, waiting for member APs to confirm..."
+msgstr "配置已下发，正在等待成员 AP 确认..."
+
+msgid "Configure on the main AP"
+msgstr "请在主路由上配置"
+
+msgid "Days"
+msgstr "星期"
+
+msgid "Device grouping"
+msgstr "设备分组"
+
+msgid "Device is already online"
+msgstr "设备已在线"
+
+msgid "Device not found in history"
+msgstr "历史记录中未找到该设备"
+
+msgid "Device paired successfully"
+msgstr "设备配对成功"
+
+msgid "Device separated"
+msgstr "设备已拆分"
+
+msgid "Edit"
+msgstr "编辑"
+
+msgid "Every day"
+msgstr "每天"
+
+msgid "Failed to send magic packet"
+msgstr "魔术包发送失败"
+
+msgid "Forced reconnect"
+msgstr "强制重连"
+
+msgid "Internet Schedule"
+msgstr "上网时段"
+
+msgid "Invalid AP"
+msgstr "AP 无效"
+
+msgid "Invalid MAC address"
+msgstr "MAC 地址无效"
+
+msgid "LAN"
+msgstr "局域网"
+
+msgid "Last Seen"
+msgstr "最后出现"
+
+msgid "Last connection"
+msgstr "最后连接方式"
+
+msgid "Last offline"
+msgstr "最后离线"
+
+msgid "Last online"
+msgstr "最后在线"
+
+msgid "Link to main AP is down"
+msgstr "与主路由的连接已断开"
+
+msgid "Loading..."
+msgstr "加载中..."
+
+msgid "Magic packet sent to %s"
+msgstr "已向 %s 发送魔术包"
+
+msgid "Manually separated"
+msgstr "已手动拆分"
+
+msgid "No configuration has been applied yet."
+msgstr "尚未下发任何配置。"
+
+msgid "No rule yet"
+msgstr "尚未设置规则"
+
+msgid "Pairing request sent to"
+msgstr "配对请求已发送至"
+
+msgid "Pairing..."
+msgstr "正在配对..."
+
+msgid "Pinned AP"
+msgstr "固定 AP"
+
+msgid "Pinned to %s"
+msgstr "已固定到 %s"
+
+msgid "Recognized MAC addresses"
+msgstr "已识别的 MAC 地址"
+
+msgid "Remove failed"
+msgstr "移除失败"
+
+msgid "Removing..."
+msgstr "正在移除..."
+
+msgid "Resetting clears the network token; member APs must be paired again."
+msgstr "重置会清空网络 token，成员 AP 需要重新配对。"
+
+msgid "Roaming configuration applied to all APs"
+msgstr "漫游配置已下发到所有 AP"
+
+msgid "Saving..."
+msgstr "保存中..."
+
+msgid "Select at least one day"
+msgstr "请至少选择一天"
+
+msgid "Select at least one roaming SSID group."
+msgstr "请至少选择一个漫游 SSID 组。"
+
+msgid "Sending..."
+msgstr "发送中..."
+
+msgid "Sends a magic packet to the last known MAC"
+msgstr "向最后一次已知 MAC 发送魔术包"
+
+msgid "Separate this MAC address into its own device?"
+msgstr "将此 MAC 拆分为独立设备？"
+
+msgid "Smart Home"
+msgstr "智能家居"
+
+msgid "Split"
+msgstr "拆分"
+
+msgid "The schedule applies to every recognized MAC address of this device."
+msgstr "该时段适用于此设备的所有已识别 MAC 地址。"
+
+msgid "This device is now unconfigured"
+msgstr "此设备已重置为未组网"
+
+msgid "Unknown AP"
+msgstr "未知 AP"
+
+msgid "Wake failed"
+msgstr "唤醒失败"
+
+msgid "Wake on LAN"
+msgstr "网络唤醒"
+
+msgid "Weekdays"
+msgstr "工作日"
+
+msgid "Weekend"
+msgstr "周末"
+
+msgid "cannot open control connection to the device"
+msgstr "无法建立到设备的控制连接"
+
+msgid "device has no IP address yet"
+msgstr "设备尚未获取 IP 地址"
+
+msgid "device not found (it may have gone offline)"
+msgstr "未找到设备（可能已离线）"
+
+msgid "invalid MAC address"
+msgstr "MAC 地址无效"
+
+msgid "sub APs must be added by pairing from the main AP"
+msgstr "子 AP 需在主路由上配对添加"
+
+msgid "this device is not the main AP"
+msgstr "此设备不是主路由"
+
+msgid "timed out"
+msgstr "超时"
+
+msgid "waiting for the device to join..."
+msgstr "正在等待设备加入..."
+
+msgid "Mesh"
+msgstr "组网"
+
+msgid "Home"
+msgstr "首页"
+
+msgid "Theme"
+msgstr "主题"
+
+msgid "Classic"
+msgstr "经典"
+
+msgid "Map"
+msgstr "拓扑地图"
+
+msgid "Dark"
+msgstr "深色"
+
+msgid "Minimal"
+msgstr "极简"
+
+msgid "All types"
+msgstr "全部类型"
+
+msgid "No events match the filter"
+msgstr "没有匹配过滤条件的事件"
+
+msgid "Matched %d of %d"
+msgstr "匹配 %d / 共 %d 条"
+
+msgid "Device name"
+msgstr "设备名称"
+
+msgid "MAC address"
+msgstr "MAC 地址"
+
+msgid "Detail keyword"
+msgstr "详情关键词"
+
+msgid "Clear"
+msgstr "清空"
+
+msgid "Enjoying it? Buy me a coffee"
+msgstr "用得爽，打个赏"
+
+msgid "Thank you for your support. For requests, email 475662846@qq.com"
+msgstr "感谢您的认可，打赏用户有任何需求可发送至邮箱 475662846@qq.com"
+
+msgid "Cannot reach wifiroamd. Start the service on the Home page, then reload this page."
+msgstr "无法连接 wifiroamd，请先在首页启动服务，然后刷新本页。"
+
+msgid "Mon"
+msgstr "一"
+
+msgid "Tue"
+msgstr "二"
+
+msgid "Wed"
+msgstr "三"
+
+msgid "Thu"
+msgstr "四"
+
+msgid "Fri"
+msgstr "五"
+
+msgid "Sat"
+msgstr "六"
+
+msgid "Sun"
+msgstr "日"
+
+msgid "Device did not join in time. Make sure it is powered on and connected to the same LAN."
+msgstr "设备未在时限内加入，请确认设备已开机并连接到同一 LAN。"
+
+msgid "Auto"
+msgstr "跟随主题"
+
+msgid "IPv4"
+msgstr "IPv4 地址"
+
+msgid "Plugin Information"
+msgstr "插件信息"
+
+msgid "Service Status"
+msgstr "服务状态"
+
+msgid "Start on Boot"
+msgstr "开机自启"
+
+msgid "Started At"
+msgstr "启动时间"
+
+msgid "Running For"
+msgstr "运行时长"
+
+msgid "Daemon Version"
+msgstr "守护进程版本"
+
+msgid "%ds"
+msgstr "%d秒"
+
+msgid "%dm"
+msgstr "%d分"
+
+msgid "%dd %dh"
+msgstr "%d天 %d小时"
+
+msgid "%dh %dm"
+msgstr "%d小时 %d分"
+
+
+
+
+
+msgid "Floor plan"
+msgstr "户型图"
+
+msgid "No floor plan imported yet"
+msgstr "当前未导入户型图"
+
+msgid "Import a floor plan image, then drag the main and member APs to their rooms."
+msgstr "导入户型图后，可拖动主路由和子路由到对应区域。"
+
+msgid "Import floor plan"
+msgstr "导入户型图"
+
+msgid "Replace floor plan"
+msgstr "更换户型图"
+
+msgid "Remove floor plan"
+msgstr "移除户型图"
+
+msgid "Remove the floor plan?"
+msgstr "确定移除户型图吗？"
+
+msgid "Floor plan imported"
+msgstr "户型图已导入"
+
+msgid "Failed to import the image"
+msgstr "图片导入失败"
+
+msgid "Please choose an image file"
+msgstr "请选择图片文件"
+
+msgid "The image is too large (max 15 MB)"
+msgstr "图片过大（最大 15 MB）"
+
+msgid "Drag to reposition"
+msgstr "拖动调整位置"
+
+msgid "Drag the main and member APs onto their rooms. Positions are saved automatically."
+msgstr "拖动主路由/子路由到户型图中的对应区域，位置会自动保存。"
+
+msgid "Loading floor plan..."
+msgstr "正在加载户型图…"
+
+msgid "Active devices"
+msgstr "活跃设备"
+
+msgid "Top devices"
+msgstr "设备排行"
+
+msgid "Top"
+msgstr "常用"
+
+msgid "No devices"
+msgstr "暂无设备"
+
+msgid "Only used"
+msgstr "仅看有使用"
+
+msgid "Block all used"
+msgstr "封禁所有已用应用"
+
+msgid "Nothing to change"
+msgstr "没有需要修改的项"
+
+msgid "Unknown"
+msgstr "未知"
+
+msgid "Configure in Advanced Settings"
+msgstr "在高级设置中配置"
+
+msgid "Importing..."
+msgstr "正在导入…"
+
+msgid "Chat"
+msgstr "聊天"
+
+msgid "Life"
+msgstr "生活"
+
+msgid "Finance"
+msgstr "金融"
+
+msgid "Tools"
+msgstr "工具"
+
+msgid "Jobs"
+msgstr "招聘"
+
+msgid "Download"
+msgstr "下载"
+
+msgid "Website"
+msgstr "常用网站"
+
+msgid "All devices"
+msgstr "全部设备"
+
+msgid "Active in the last 90 seconds"
+msgstr "最近 90 秒有活动"
+
+msgid "%d devices"
+msgstr "%d 台设备"
+
+msgid "Enable now"
+msgstr "立即开启"
+
+msgid "Overview"
+msgstr "概览"
+
+msgid "Devices"
+msgstr "设备"
+
+msgid "%d recognized"
+msgstr "已识别 %d 台"
+
+msgid "Go to Advanced Settings"
+msgstr "前往高级设置"
+
+msgid "Roam latency"
+msgstr "漫游延迟"
+
+msgid "Phone"
+msgstr "手机"
+
+msgid "Tablet"
+msgstr "平板"
+
+msgid "Laptop"
+msgstr "笔记本电脑"
+
+msgid "TV"
+msgstr "电视"
+
+msgid "Speaker"
+msgstr "音箱"
+
+msgid "Camera"
+msgstr "摄像头"
+
+msgid "Router"
+msgstr "路由器"
+
+msgid "Printer"
+msgstr "打印机"
+
+msgid "NAS"
+msgstr "NAS"
+
+msgid "Smart home"
+msgstr "智能家居"
+
+msgid "Air conditioner"
+msgstr "空调"
+
+msgid "Refrigerator"
+msgstr "冰箱"
+
+msgid "Rice cooker"
+msgstr "电饭煲"
+
+msgid "Water heater"
+msgstr "热水器"
+
+msgid "Washing machine"
+msgstr "洗衣机"
+
+msgid "Fan"
+msgstr "风扇"
+
+msgid "Air purifier"
+msgstr "空气净化器"
+
+msgid "Robot vacuum"
+msgstr "扫地机器人"
+
+msgid "Doorbell"
+msgstr "门铃"
+
+msgid "Generic"
+msgstr "通用"
+
+msgid "Device icon"
+msgstr "设备图标"
+
+msgid "Renaming the device automatically picks a matching icon."
+msgstr "修改名称会自动匹配对应图标。"
+
+msgid "Icon saved"
+msgstr "图标已保存"
+
+msgid "Recent actions"
+msgstr "最近动作"
+
+msgid "Last roam"
+msgstr "最近漫游"
+
+msgid "No roaming record"
+msgstr "暂无漫游记录"
+
+msgid "Disconnects during roam"
+msgstr "漫游期间断网"
+
+msgid "%d times"
+msgstr "%d 次"
+
+msgid "No recent actions"
+msgstr "暂无最近动作"
+
+msgid "Click to change icon"
+msgstr "点击图标更换"
+
+msgid "Other"
+msgstr "其他"
+
+msgid "No schedule yet"
+msgstr "暂无定时断网计划"
+
+msgid "Click to edit in device details"
+msgstr "点击在设备详情中修改"
+
+
+msgid "Set or edit schedules in a device card."
+msgstr "在设备卡片中设置或修改定时断网。"
+
+msgid "Global"
+msgstr "全局"
+
+msgid "Selected devices"
+msgstr "选择设备"
+
+msgid "Select devices"
+msgstr "选择设备"
+
+msgid "Existing schedules"
+msgstr "已有计划"
+
+msgid "Delete"
+msgstr "删除"
+
+msgid "Previous"
+msgstr "上一页"
+
+msgid "Next"
+msgstr "下一页"
+
+msgid "Add devices"
+msgstr "添加设备"
+
+msgid "Confirm"
+msgstr "确定"
+
+msgid "Select all"
+msgstr "全选"
+
+msgid "No devices selected"
+msgstr "未选择设备"
+
+msgid "Select at least one device"
+msgstr "请至少选择一台设备"
+
+msgid "Delete this schedule?"
+msgstr "删除这条计划？"
+
+msgid "Deleting..."
+msgstr "正在删除..."
+
+msgid "Deleted"
+msgstr "已删除"
+
+msgid "%d selected"
+msgstr "已选 %d 台"
+
+msgid "%d schedules"
+msgstr "%d 条计划"
+
+msgid "Search device"
+msgstr "搜索设备"
+
+msgid "All selected devices will use this schedule."
+msgstr "所选设备将统一使用该时段。"
+
+msgid "Refreshed"
+msgstr "已刷新"
