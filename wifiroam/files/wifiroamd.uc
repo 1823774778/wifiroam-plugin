@@ -75,7 +75,7 @@ const GUEST_DEFAULT_SSID = "Guest";
 const GUEST_SEC_PREFIX = "wifiroam_guest_";
 const GUEST_NFT_TABLE = "wifiroam_guest";
 // 协议/行为版本：LuCI 侧要求一致，不一致时「重启」会自动 stop+start 修复
-const DAEMON_VERSION = 25;
+const DAEMON_VERSION = 26;
 
 const ROAM_KEYS = [
 	"ieee80211r", "mobility_domain", "ft_over_ds", "ft_psk_generate_local",
@@ -137,6 +137,8 @@ let state = {
 	bh_ports: null,          // SAP: br-lan 物理口候选（缓存 60s）
 	bh_ports_ts: 0,
 	bh_probe_ts: 0,          // SAP: 上次完整 FDB 判定的时刻（限速 2s）
+	bh_reassoc_ts: 0,        // SAP: 上次检查 STA 关联状态的时刻
+	bh_hairpin_ts: 0,        // SAP: 上次复位 hairpin 的时刻
 	steer_last: {},     // macnorm -> 上次 BSS Transition 引导时间
 	steer_tries: {},    // macnorm -> 连续引导无果次数
 	steer_low: {},      // macnorm -> 连续低于阈值的采样次数
@@ -3810,6 +3812,13 @@ backhaul_hairpin_off = function() {
 	} catch (e) {}
 };
 
+function backhaul_sta_associated() {
+	let n = backhaul_ifname();
+	if (n == "") return false;
+	return index(cmd_output(sprintf("iw dev %s link 2>/dev/null", n)),
+	             "Connected to") >= 0;
+}
+
 function backhaul_fast_tick() {
 	if (state.cfg.role != "sap") return;
 	let bh = current_backhaul_cfg();
@@ -3817,6 +3826,7 @@ function backhaul_fast_tick() {
 	let n = backhaul_ifname();
 	if (n == "") return;
 	let bridged = fs.access("/sys/class/net/" + state.brdev + "/brif/" + n);
+	let now = time();
 	if (!bridged) {
 		let p = state.bh_wired_port;
 		if (p == null) {
@@ -3834,11 +3844,23 @@ function backhaul_fast_tick() {
 		send_hello();
 		return;
 	}
+	// 桥里但 STA 没关联 = 这条口是死的（reload/风暴后很常见），补一次
+	// ifup 让它重新关联；否则会一直"桥接成功但没网"。
+	if (!state.bh_reassoc_ts || now - state.bh_reassoc_ts > 5) {
+		state.bh_reassoc_ts = now;
+		if (!backhaul_sta_associated()) {
+			log("backhaul: wds sta not associated, ifup " + BACKHAUL_SECTION);
+			uloop.process("/sbin/ifup", [ BACKHAUL_SECTION ], null, function() {});
+		}
+	}
+	if (!state.bh_hairpin_ts || now - state.bh_hairpin_ts > 10) {
+		state.bh_hairpin_ts = now;
+		backhaul_hairpin_off();
+	}
 	let hot = false;
 	for (let p in backhaul_phys_ports())
 		if (wired_port_carrier(p) == "1") { hot = true; break; }
 	if (!hot) return;
-	let now = time();
 	if (state.bh_probe_ts && now - state.bh_probe_ts < 2) return;
 	state.bh_probe_ts = now;
 	let port = ethernet_uplink_port();
