@@ -75,7 +75,7 @@ const GUEST_DEFAULT_SSID = "Guest";
 const GUEST_SEC_PREFIX = "wifiroam_guest_";
 const GUEST_NFT_TABLE = "wifiroam_guest";
 // 协议/行为版本：LuCI 侧要求一致，不一致时「重启」会自动 stop+start 修复
-const DAEMON_VERSION = 22;
+const DAEMON_VERSION = 23;
 
 const ROAM_KEYS = [
 	"ieee80211r", "mobility_domain", "ft_over_ds", "ft_psk_generate_local",
@@ -741,9 +741,11 @@ function detect_uplink() {
 	// 只有 WDS 上联口真的在 br-lan 里才算无线回程：r20 起上联口一直保持
 	// enabled（只为切桥），网线在位时它仍然关联着但已被摘出桥，流量实际
 	// 走网线；只看「回程已启用」会让成员表和拓扑图永远显示「无线」。
-	let bh_if = backhaul_ifname();
-	let bh_bridged = bh_if != "" &&
-		fs.access("/sys/class/net/" + state.brdev + "/brif/" + bh_if);
+	// 用 wireless_uplink() 给出的接口名判断是否在桥里：backhaul_ifname()
+	// 定义在文件后面，ucode 单遍编译里在这里调用会直接 Reference error
+	// （守护进程启动即崩，服务显示已停止）。
+	let bh_bridged = wl != null && (wl.port ?? "") != "" &&
+		fs.access("/sys/class/net/" + state.brdev + "/brif/" + wl.port);
 	if (wl && (wl.port == BACKHAUL_SECTION ||
 	    (current_backhaul_cfg().enabled && bh_bridged)))
 		return { type: "wireless", port: wl.port, gw, ssid: wl.ssid,
