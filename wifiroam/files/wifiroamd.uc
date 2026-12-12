@@ -75,7 +75,7 @@ const GUEST_DEFAULT_SSID = "Guest";
 const GUEST_SEC_PREFIX = "wifiroam_guest_";
 const GUEST_NFT_TABLE = "wifiroam_guest";
 // 协议/行为版本：LuCI 侧要求一致，不一致时「重启」会自动 stop+start 修复
-const DAEMON_VERSION = 26;
+const DAEMON_VERSION = 27;
 
 const ROAM_KEYS = [
 	"ieee80211r", "mobility_domain", "ft_over_ds", "ft_psk_generate_local",
@@ -139,6 +139,7 @@ let state = {
 	bh_probe_ts: 0,          // SAP: 上次完整 FDB 判定的时刻（限速 2s）
 	bh_reassoc_ts: 0,        // SAP: 上次检查 STA 关联状态的时刻
 	bh_hairpin_ts: 0,        // SAP: 上次复位 hairpin 的时刻
+	bh_hot_ts: 0,            // SAP: 有网线但 FDB 还没学到 CAP 的起始时刻
 	steer_last: {},     // macnorm -> 上次 BSS Transition 引导时间
 	steer_tries: {},    // macnorm -> 连续引导无果次数
 	steer_low: {},      // macnorm -> 连续低于阈值的采样次数
@@ -3831,13 +3832,24 @@ function backhaul_fast_tick() {
 		let p = state.bh_wired_port;
 		if (p == null) {
 			// 端口没记住（daemon 重启、或由 apply 摘的桥）：重新判一次。
-			// 判不到有线说明线已经拔了，必须回桥，否则子路由彻底没网。
 			p = ethernet_uplink_port();
 			state.bh_wired_port = p;
-			if (p != null) return;
+			if (p != null) { state.bh_hot_ts = 0; return; }
+			// 判不到有线，但还有物理口带电（网线在，只是 FDB 里还没学到
+			// 主路由的 MAC——刚重启/reload 时必然如此）：先等它发几帧，
+			// 最多 8s。否则会误判成无线、把 STA 桥回去与网线成环，然后
+			// 9 秒后再摘桥，来回振荡。
+			let hot_now = false;
+			for (let q in backhaul_phys_ports())
+				if (wired_port_carrier(q) == "1") { hot_now = true; break; }
+			if (hot_now) {
+				if (!state.bh_hot_ts) state.bh_hot_ts = now;
+				if (now - state.bh_hot_ts < 8) return;
+			}
 		} else if (wired_port_carrier(p) != "0") return;
 		state.bh_wired_port = null;
 		state.bh_up_cnt = 0;
+		state.bh_hot_ts = 0;
 		backhaul_sta_bridge(true);
 		uloop.timer(200, backhaul_hairpin_off);
 		push_event("backhaul_link", "", "cable removed, wds sta joins bridge");
@@ -3867,6 +3879,7 @@ function backhaul_fast_tick() {
 	if (port == null) return;
 	state.bh_wired_port = port;
 	state.bh_up_cnt = 0;
+	state.bh_hot_ts = 0;
 	backhaul_sta_bridge(false);
 	push_event("backhaul_link", "",
 		sprintf("wired uplink detected on %s, wds sta leaves bridge", port));
@@ -3904,6 +3917,9 @@ function backhaul_tick() {
 	let cur = uci.cursor();
 	cur.load("wireless");
 	if (cur.get("wireless", BACKHAUL_SECTION) == null) return;
+	// SAP 的有线/无线切换由 1s 的 backhaul_fast_tick 负责，这里只做兜底：
+	// 两边都切会在同一秒里摘桥/回桥各来一次，日志成对刷、状态来回抖。
+	if (state.cfg.role == "sap") return;
 	let wired_port = ethernet_uplink_port();
 	let want = wired_port ? "1" : "0";
 	let n = backhaul_ifname();
