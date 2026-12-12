@@ -75,7 +75,7 @@ const GUEST_DEFAULT_SSID = "Guest";
 const GUEST_SEC_PREFIX = "wifiroam_guest_";
 const GUEST_NFT_TABLE = "wifiroam_guest";
 // 协议/行为版本：LuCI 侧要求一致，不一致时「重启」会自动 stop+start 修复
-const DAEMON_VERSION = 20;
+const DAEMON_VERSION = 21;
 
 const ROAM_KEYS = [
 	"ieee80211r", "mobility_domain", "ft_over_ds", "ft_psk_generate_local",
@@ -91,7 +91,7 @@ let udp_sock;           // discovery socket
 let tcp_srv;            // sync listen socket
 
 // 前向声明：ucode 单遍编译不提升函数声明，使用点必须晚于绑定点
-let sap_report, push_aliases_to, push_roam_to, push_backhaul_to, push_offload_to, push_wifi_to, push_guest_to, apply_result_update, apply_backhaul_result_update, apply_wifi_result_update, apply_offload_result_update, apply_guest_result_update, ensure_token, reconfigure, conn_close, leave_all_peers, apply_role_change, sap_leave_network, relay_mode_apply, relay_mode_restore, sap_relay_ensure, roam_default_init, backhaul_selfcheck;
+let sap_report, push_aliases_to, push_roam_to, push_backhaul_to, push_offload_to, push_wifi_to, push_guest_to, apply_result_update, apply_backhaul_result_update, apply_wifi_result_update, apply_offload_result_update, apply_guest_result_update, ensure_token, reconfigure, conn_close, leave_all_peers, apply_role_change, sap_leave_network, relay_mode_apply, relay_mode_restore, sap_relay_ensure, roam_default_init, backhaul_selfcheck, backhaul_sta_bridge;
 // 访客网络：前向声明后置赋值函数（ucode 不提升函数声明）
 let guest_port_sync, guest_after_reload, apply_guest_local, guest_save_local, guest_tick;
 let state = {
@@ -134,6 +134,9 @@ let state = {
 	bh_migrated: false,      // 启动时是否发生过 relayd → WDS 配置迁移
 	revoked: {},             // CAP: macnorm -> ts，已被删除的子AP
 	paired_ts: 0,            // SAP: 上次配对成功的时刻（退出保护窗口）
+	bh_ports: null,          // SAP: br-lan 物理口候选（缓存 60s）
+	bh_ports_ts: 0,
+	bh_probe_ts: 0,          // SAP: 上次完整 FDB 判定的时刻（限速 2s）
 	steer_last: {},     // macnorm -> 上次 BSS Transition 引导时间
 	steer_tries: {},    // macnorm -> 连续引导无果次数
 	steer_low: {},      // macnorm -> 连续低于阈值的采样次数
@@ -3468,6 +3471,9 @@ function sap_backhaul_clear() {
 }
 
 function apply_backhaul_local(bh, role) {
+	// reload 之前先判定一次有线：reload 会清空 FDB 和桥端口，回调里再查
+	// 往往已经查不到 CAP 的 MAC，会把 STA 又桥回去
+	let wired_before = role == "sap" ? ethernet_uplink_port() : null;
 	let requested = bh.mode ?? "auto";
 	// 已下线的模式（relayd）不再有下发分支，统一按 WDS 处理
 	if (requested != "auto" && requested != "mesh" && requested != "wds" &&
@@ -3546,9 +3552,10 @@ function apply_backhaul_local(bh, role) {
 			if (role == "cap") {
 				cur.set("wireless", BACKHAUL_SECTION, "disabled", "0");
 			} else {
-				let wired = ethernet_uplink_port();
-				cur.set("wireless", BACKHAUL_SECTION, "disabled",
-					wired ? "1" : "0");
+				// 上联口一直 enabled：有线/无线只靠它是否在 br-lan 里区分，
+				// 不再 disabled + wifi reload（那会把两个频段的 AP 一起重启）
+				wired_before = ethernet_uplink_port();
+				cur.set("wireless", BACKHAUL_SECTION, "disabled", "0");
 			}
 		}
 	}
@@ -3575,6 +3582,9 @@ function apply_backhaul_local(bh, role) {
 
 	uloop.process("/sbin/wifi", [ "reload" ], null, function(res) {
 		log("backhaul wifi reload rc=" + res);
+		// SAP：网线在位时上联口不应该进桥（否则网线与 WDS 并存成环）
+		if (role == "sap")
+			backhaul_sta_bridge(wired_before == null);
 		uloop.timer(3000, function() {
 			backhaul_selfcheck(mode, ver, role, 0);
 		});
@@ -3717,8 +3727,97 @@ backhaul_selfcheck = function(mode, ver, role, tries, force) {
 			if (p.authed) push_backhaul_to(mn);
 };
 
-// SAP 侧：有线/无线回程互斥。网线在位时 STA 保持 disabled，拔线后自动启用；
-// 重新插回网线则暂停 STA，避免二层环路。
+// ------------------------------------------------------- 回程快速切换（1s）
+// 旧实现用 disabled + wifi reload 切换，每次两个频段的 AP 都要重启 30s+，
+// 终端全掉、ath11k 也容易被拖崩。改成只切 WDS STA 是否在 br-lan 里：毫秒级，
+// 不重启射频；再用 1s 的 carrier 检查驱动它。
+function wired_port_carrier(port) {
+	if (port == null || port == "") return null;
+	try {
+		return trim(fs.readfile("/sys/class/net/" + port + "/carrier") ?? "");
+	} catch (e) {
+		return null;
+	}
+}
+
+function backhaul_phys_ports() {
+	let now = time();
+	if (state.bh_ports != null && now - (state.bh_ports_ts ?? 0) < 60)
+		return state.bh_ports;
+	let list = [];
+	let out = cmd_output("ls /sys/class/net/" + state.brdev + "/brif 2>/dev/null");
+	for (let p in split(trim(out), "\n")) {
+		p = trim(p);
+		if (p == "") continue;
+		if (index(p, "phy") == 0 || index(p, "wl") == 0 ||
+		    index(p, "vap") == 0 || index(p, "br") == 0) continue;
+		if (fs.access("/sys/class/net/" + p + "/phy80211") ||
+		    fs.access("/sys/class/net/" + p + "/wireless")) continue;
+		push(list, p);
+	}
+	state.bh_ports = list;
+	state.bh_ports_ts = now;
+	return list;
+}
+
+backhaul_sta_bridge = function(bridged) {
+	let n = backhaul_ifname();
+	if (n == "") return;
+	let brdev = state.brdev;
+	let done = function(res) {
+		log(sprintf("backhaul: wds sta %s rc=%s",
+		            bridged ? "bridged" : "unbridged", res));
+	};
+	let ip = fs.access("/sbin/ip") ? "/sbin/ip"
+	       : (fs.access("/usr/sbin/ip") ? "/usr/sbin/ip" : "");
+	if (ip != "") {
+		let argv = [ "link", "set", "dev", n ];
+		if (bridged) { push(argv, "master"); push(argv, brdev); }
+		else push(argv, "nomaster");
+		uloop.process(ip, argv, null, done);
+		return;
+	}
+	let brctl = fs.access("/sbin/brctl") ? "/sbin/brctl"
+	          : (fs.access("/usr/sbin/brctl") ? "/usr/sbin/brctl" : "/sbin/brctl");
+	uloop.process(brctl, [ bridged ? "addif" : "delif", brdev, n ], null, done);
+};
+
+function backhaul_fast_tick() {
+	if (state.cfg.role != "sap") return;
+	let bh = current_backhaul_cfg();
+	if (!bh.enabled) return;
+	let n = backhaul_ifname();
+	if (n == "") return;
+	let bridged = fs.access("/sys/class/net/" + state.brdev + "/brif/" + n);
+	if (!bridged) {
+		let p = state.bh_wired_port;
+		if (wired_port_carrier(p) != "0") return;
+		state.bh_wired_port = null;
+		state.bh_up_cnt = 0;
+		backhaul_sta_bridge(true);
+		push_event("backhaul_link", "", "cable removed, wds sta joins bridge");
+		send_hello();
+		return;
+	}
+	let hot = false;
+	for (let p in backhaul_phys_ports())
+		if (wired_port_carrier(p) == "1") { hot = true; break; }
+	if (!hot) return;
+	let now = time();
+	if (state.bh_probe_ts && now - state.bh_probe_ts < 2) return;
+	state.bh_probe_ts = now;
+	let port = ethernet_uplink_port();
+	if (port == null) return;
+	state.bh_wired_port = port;
+	state.bh_up_cnt = 0;
+	backhaul_sta_bridge(false);
+	push_event("backhaul_link", "",
+		sprintf("wired uplink detected on %s, wds sta leaves bridge", port));
+	send_hello();
+}
+
+// SAP 侧：有线/无线回程互斥。上联口始终 enabled，只切换它是否在 br-lan
+// 里（1s 的 backhaul_fast_tick 负责），不再 wifi reload。
 function backhaul_tick() {
 	let bh = current_backhaul_cfg();
 	if (!bh.enabled) return;
@@ -3749,15 +3848,15 @@ function backhaul_tick() {
 	if (cur.get("wireless", BACKHAUL_SECTION) == null) return;
 	let wired_port = ethernet_uplink_port();
 	let want = wired_port ? "1" : "0";
-	if ((cur.get("wireless", BACKHAUL_SECTION, "disabled") ?? "0") == want) {
+	let n = backhaul_ifname();
+	if (n == "") return;
+	let bridged = fs.access("/sys/class/net/" + state.brdev + "/brif/" + n) ? true : false;
+	// 上联口保持 enabled，有线/无线只切它是否在 br-lan 里，不再 wifi reload
+	if (bridged == (want == "0")) {
 		state.bh_up_want = want;
 		state.bh_up_cnt = 0;
 		return;
 	}
-	// 每次切换都要 wifi reload：本机两个频段的 AP 会一起重启 30s+，
-	// 期间终端连不上；频繁 reload 还会把 ath11k 固件搞崩、整机重启。
-	// 因此「有线在位」要求连续 60s 成立，且两次切换至少间隔 5 分钟；
-	// 「拔线」放宽到 2 个 tick（20s），兼顾回程恢复速度。
 	state.bh_up_want ??= want;
 	if (state.bh_up_want != want) {
 		state.bh_up_want = want;
@@ -3765,32 +3864,30 @@ function backhaul_tick() {
 		return;
 	}
 	state.bh_up_cnt = int(state.bh_up_cnt ?? 0) + 1;
-	let need = (want == "1") ? 6 : 2;
+	// 插网线第一拍就切（网线与 WDS 并存是环形广播）；回无线两拍防抖
+	let need = (want == "1") ? 1 : 2;
 	if (state.bh_up_cnt < need) return;
-	if (time() - (state.bh_switch_ts ?? 0) < 300) return;
+	if (time() - (state.bh_switch_ts ?? 0) < 10) return;
 	state.bh_up_cnt = 0;
 	state.bh_switch_ts = time();
-	cur.set("wireless", BACKHAUL_SECTION, "disabled", want);
-	cur.commit("wireless");
-	if (want == "0") state.bh_ip_refreshed = false;
+	if (want == "1") {
+		backhaul_sta_bridge(false);
+		state.bh_wired_port = wired_port;
+	} else {
+		backhaul_sta_bridge(true);
+		state.bh_ip_refreshed = false;
+		let b = current_backhaul_cfg();
+		let m = b.active_mode != "" ? b.active_mode
+		          : (b.mode != "auto" ? b.mode : "");
+		if (m != "" && m != "wired_only")
+			uloop.timer(6000, function() {
+				backhaul_selfcheck(m, b.config_ver, "sap", 0);
+			});
+	}
 	push_event("backhaul_link", "",
 		want == "1"
-			? sprintf("wired uplink detected on %s, wireless STA paused", wired_port)
-			: "cable removed, wireless backhaul enabled");
-		uloop.process("/sbin/wifi", [ "reload" ], null,
-		function(res) {
-			log("backhaul switch rc=" + res);
-			// 拔线后开始真正使用无线回程，此时才做自检；失败则本地降级
-			if (want == "0") {
-				let b = current_backhaul_cfg();
-				let m = b.active_mode != "" ? b.active_mode
-				          : (b.mode != "auto" ? b.mode : "");
-				if (m != "" && m != "wired_only")
-					uloop.timer(6000, function() {
-						backhaul_selfcheck(m, b.config_ver, "sap", 0);
-					});
-			}
-		});
+			? sprintf("wired uplink detected on %s, wds sta leaves bridge", wired_port)
+			: "cable removed, wds sta joins bridge");
 }
 
 // --------------------------------------------------------------- prechecks
@@ -6429,6 +6526,8 @@ function main() {
 	uloop.interval(TICK_INTERVAL, sap_report);
 	uloop.interval(TICK_INTERVAL, expire_tick);
 	uloop.interval(TICK_INTERVAL, backhaul_tick);
+	// 有线/无线切换走 1s 的轻量检查
+	uloop.interval(1000, backhaul_fast_tick);
 	uloop.interval(STEER_TICK_MS, steer_tick);
 	uloop.interval(30000, neighbor_keepalive);
 	uloop.interval(TICK_INTERVAL, pin_tick);
