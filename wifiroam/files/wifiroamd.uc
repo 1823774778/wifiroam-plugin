@@ -77,7 +77,7 @@ const GUEST_DEFAULT_SSID = "Guest";
 const GUEST_SEC_PREFIX = "wifiroam_guest_";
 const GUEST_NFT_TABLE = "wifiroam_guest";
 // 协议/行为版本：LuCI 侧要求一致，不一致时「重启」会自动 stop+start 修复
-const DAEMON_VERSION = 25;
+const DAEMON_VERSION = 26;
 
 const ROAM_KEYS = [
 	"ieee80211r", "mobility_domain", "ft_over_ds", "ft_psk_generate_local",
@@ -738,8 +738,14 @@ function detect_uplink() {
 	let wireless = dev && (fs.access(`/sys/class/net/${dev}/wireless`) ||
 	                       index(dev, "wlan") == 0 || index(dev, "wl") == 0);
 	let wl = wireless_uplink();
-	// 本插件托管的无线回程已关联时，回程类型以它为准（即使物理上还有网线）
-	if (wl && (wl.port == BACKHAUL_SECTION || current_backhaul_cfg().enabled))
+	// 只有 WDS 上联口真的在桥里才算无线上行。网线在位时 STA 会保持关联但被
+	// 摘出 br-lan（见 backhaul_sta_bridge），流量实际走网线；此时继续报
+	// wireless 会让成员表一直显示「无线」，看起来像没判断有线。
+	let bh_if = backhaul_ifname();
+	let bh_bridged = bh_if != "" &&
+		fs.access("/sys/class/net/" + state.brdev + "/brif/" + bh_if);
+	if (wl && (wl.port == BACKHAUL_SECTION ||
+	    (current_backhaul_cfg().enabled && bh_bridged)))
 		return { type: "wireless", port: wl.port, gw, ssid: wl.ssid,
 		         bssid: wl.bssid, rssi: wl.rssi };
 	return { type: wireless ? "wireless" : "wired", port: dev, gw };
@@ -3080,10 +3086,18 @@ function gateway_mac() {
 	let out = cmd_output("ip route show default 2>/dev/null");
 	let words = split(trim(split(out, "\n")[0] ?? ""), " ");
 	let gw = field_after(words, "via");
-	if (gw == null || gw == "") return null;
-	let neigh = cmd_output(sprintf("ip neigh show %s 2>/dev/null", gw));
-	let m = match(neigh, /lladdr ([0-9a-fA-F:]{17})/);
-	return m ? macnorm(m[1]) : null;
+	// 刚配对的子路由可能还没有默认路由（lan 正在切 DHCP），但 CAP 的 IP
+	// 是配对时下发的；用邻居表里的 lladdr 一样能认出上级 AP 的 MAC。
+	let cands = [];
+	if (gw != null && gw != "") push(cands, gw);
+	if ((state.cfg.cap_ip ?? "") != "" && index(cands, state.cfg.cap_ip) < 0)
+		push(cands, state.cfg.cap_ip);
+	for (let ip in cands) {
+		let neigh = cmd_output(sprintf("ip neigh show %s 2>/dev/null", ip));
+		let m = match(neigh, /lladdr ([0-9a-fA-F:]{17})/);
+		if (m) return macnorm(m[1]);
+	}
+	return null;
 }
 
 function ethernet_uplink_port() {
@@ -3561,6 +3575,10 @@ function sap_backhaul_clear() {
 
 function apply_backhaul_local(bh, role) {
 	let requested = bh.mode ?? "auto";
+	// 回程接口重建/relaod 之前先判定一次有线：reload 会把 FDB 和桥端口
+	// 清空，回调里再查往往已经查不到 CAP 的 MAC，于是把 STA 又桥回去，
+	// 看起来就是「一开启就切无线、不管网线」。
+	let wired_before = role == "sap" ? ethernet_uplink_port() : null;
 	// 已下线的模式（relayd）不再有下发分支，统一按 WDS 处理
 	if (requested != "auto" && requested != "mesh" && requested != "wds" &&
 	    requested != "wired_only")
@@ -3668,9 +3686,10 @@ function apply_backhaul_local(bh, role) {
 		log("backhaul wifi reload rc=" + res);
 		// reload 会重建桥端口，hairpin 会回到默认值，必须重新关掉
 		backhaul_hairpin_off();
-		// SAP：网线在位时上联口不应该进桥，否则网线与 WDS 并存成环
+		// SAP：网线在位时上联口不应该进桥，否则网线与 WDS 并存成环。
+		// 用 reload 之前的结果，不要在这里重新检测。
 		if (role == "sap")
-			backhaul_sta_bridge(!ethernet_uplink_port());
+			backhaul_sta_bridge(wired_before == null);
 		uloop.timer(3000, function() {
 			backhaul_selfcheck(mode, ver, role, 0);
 		});
