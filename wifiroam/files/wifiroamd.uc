@@ -75,7 +75,7 @@ const GUEST_DEFAULT_SSID = "Guest";
 const GUEST_SEC_PREFIX = "wifiroam_guest_";
 const GUEST_NFT_TABLE = "wifiroam_guest";
 // 协议/行为版本：LuCI 侧要求一致，不一致时「重启」会自动 stop+start 修复
-const DAEMON_VERSION = 19;
+const DAEMON_VERSION = 20;
 
 const ROAM_KEYS = [
 	"ieee80211r", "mobility_domain", "ft_over_ds", "ft_psk_generate_local",
@@ -232,6 +232,9 @@ function load_config() {
 		role: cur.get("wifiroam", "core", "role") ?? "unconfigured",
 		token: cur.get("wifiroam", "core", "token") ?? "",
 		cap_ip: cur.get("wifiroam", "core", "cap_ip") ?? "",
+		// 主路由 br-lan 的 MAC：判断「unconfigured 广播是不是主路由被重置」。
+		// 只比 IP 会误伤——新设备出厂的 LAN 也是 192.168.10.1。
+		cap_mac: cur.get("wifiroam", "core", "cap_mac") ?? "",
 		name: cur.get("wifiroam", "core", "name") ?? "",
 	};
 	state.roam_ver_applied = int(cur.get("wifiroam", "roam", "config_ver") ?? "0");
@@ -246,6 +249,7 @@ function save_config() {
 	cur.set("wifiroam", "core", "role", state.cfg.role);
 	cur.set("wifiroam", "core", "token", state.cfg.token);
 	cur.set("wifiroam", "core", "cap_ip", state.cfg.cap_ip);
+	cur.set("wifiroam", "core", "cap_mac", state.cfg.cap_mac ?? "");
 	cur.set("wifiroam", "core", "name", state.cfg.name);
 	cur.commit("wifiroam");
 }
@@ -1993,8 +1997,7 @@ function udp_rx() {
 		if (msg.type == "leave") {
 			let tgt = macnorm(msg.target ?? "");
 			if (state.cfg.role == "sap" && tgt == macnorm(state.self.mac) &&
-			    (state.link?.cap_mac == mn ||
-			     (state.cfg.cap_ip != "" && msg.ip == state.cfg.cap_ip))) {
+			    mn == (state.link?.cap_mac ?? state.cfg.cap_mac ?? "")) {
 				log("leave frame from CAP (udp)");
 				uloop.timer(100, sap_leave_network);
 			}
@@ -2006,9 +2009,8 @@ function udp_rx() {
 			if (member_mac_set()[mn]) continue;
 			// 主AP 被重置后会重新广播为 unconfigured：已组网的子AP
 			// 跟随退出，即使 leave 帧丢失也能回到未组网状态
-			if (state.cfg.role == "sap" &&
-			    (state.link?.cap_mac == mn ||
-			     (state.cfg.cap_ip != "" && msg.ip == state.cfg.cap_ip)))
+			if (state.cfg.role == "sap" && state.cfg.cap_mac != "" &&
+			    mn == state.cfg.cap_mac)
 				uloop.timer(100, sap_leave_network);
 			// 配对要连的是报文实际来源地址，而不是对方自报的 LAN IP：
 			// 新设备常用 WAN 口接主路由，自报 LAN 可能是 192.168.1.1
@@ -4229,6 +4231,8 @@ function srv_rx(conn, req) {
 			state.role_ready = false;
 			state.cfg.token = args.token;
 			state.cfg.cap_ip = args.cap_ip ?? "";
+			// 记下主路由的 MAC，之后只认它的 unconfigured 广播
+			state.cfg.cap_mac = state.link?.cap_mac ?? "";
 			state.cfg.role = "sap";
 			state.paired_ts = time();
 			save_config();
