@@ -742,6 +742,61 @@ return view.extend({
         }
         return code || _('request rejected');
     },
+    // 一次把「发现新设备」里的全部设备配对，避免一台一台点、
+    // 中途列表刷新漏掉设备导致「加了又掉、再重新加」。
+    // 逐台串行调用 pair：守护进程每次只开一个配对通道，并发调用会互相干扰。
+    pairAll: function (list, btn) {
+        var self = this;
+        if (this.actionBusy || !list.length) return;
+        this.actionBusy = true;
+        wr.setBusy(btn, true, _('Pairing...'));
+        var ok = 0,
+            bad = 0;
+        var chain = Promise.resolve();
+        list.forEach(function (d) {
+            chain = chain.then(function () {
+                return wr
+                    .call('pair', { mac: d.mac })
+                    .then(function (r) {
+                        if (r && r.ok) ok++;
+                        else bad++;
+                    })
+                    .catch(function () {
+                        bad++;
+                    });
+            });
+        });
+        return chain
+            .then(function () {
+                wr.notify(
+                    bad ? 'warning' : 'success',
+                    _('Pairing requested') + ': ' + ok + ' ok, ' + bad + ' failed',
+                );
+                // 等这些设备陆续加入（配对是异步的，最长等 45s）
+                return self.pollUntil(
+                    function () {
+                        return self.fetchData(false).then(function () {
+                            return (
+                                self.disc &&
+                                (self.disc.devices || []).length === 0
+                            );
+                        });
+                    },
+                    2000,
+                    45000,
+                );
+            })
+            .then(function () {
+                return self.fetchData(true);
+            })
+            .catch(function () {
+                wr.notify('danger', _('Pair failed'));
+            })
+            .then(function () {
+                self.actionBusy = false;
+                wr.setBusy(btn, false);
+            });
+    },
     pairDevice: function (d, btn) {
         var self = this;
         if (this.actionBusy) return;
@@ -984,7 +1039,22 @@ return view.extend({
         );
         frag.appendChild(
             E('div', { class: 'cbi-section' }, [
-                E('h3', {}, _('Discovered New Devices')),
+                E('h3', {}, [
+                    _('Discovered New Devices'),
+                    devices.length > 1
+                        ? E(
+                              'button',
+                              {
+                                  class: 'btn cbi-button-action',
+                                  style: 'margin-left:1em',
+                                  click: function (ev) {
+                                      return self.pairAll(devices, ev.currentTarget);
+                                  },
+                              },
+                              _('Pair all') + ' (' + devices.length + ')',
+                          )
+                        : null,
+                ]),
                 discTable,
             ]),
         );

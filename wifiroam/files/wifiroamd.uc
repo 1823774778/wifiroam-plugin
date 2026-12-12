@@ -26,7 +26,9 @@ const ALIAS_PATH = ALIAS_DIR + "/aliases.json";
 // 子AP 当时离线而失效（重新配对时清除）
 const REVOKED_PATH = ALIAS_DIR + "/revoked.json";
 const PEER_TTL = 30;        // s without hello -> offline
-const DISCOVER_TTL = 180;   // s unconfigured device stays in discover list
+const DISCOVER_TTL = 1800;  // s unconfigured device stays in discover list
+// 发现列表保留 30 分钟：子路由在配对/重启过程中会短暂停止广播，太短会让
+// 它从「发现新设备」里消失，用户以为失败又去重新添加。
 const HELLO_INTERVAL = 5000;
 const TICK_INTERVAL = 10000;
 const MAX_EVENTS = 100;
@@ -75,7 +77,7 @@ const GUEST_DEFAULT_SSID = "Guest";
 const GUEST_SEC_PREFIX = "wifiroam_guest_";
 const GUEST_NFT_TABLE = "wifiroam_guest";
 // 协议/行为版本：LuCI 侧要求一致，不一致时「重启」会自动 stop+start 修复
-const DAEMON_VERSION = 22;
+const DAEMON_VERSION = 23;
 
 const ROAM_KEYS = [
 	"ieee80211r", "mobility_domain", "ft_over_ds", "ft_psk_generate_local",
@@ -135,6 +137,7 @@ let state = {
 	bh_wired_last: 0,        // SAP: 上次识别到有线回程口的时刻（抗 FDB 抖动）
 	bh_wired_port: null,     // SAP: 上次承载有线的网卡名（carrier 掉即确定拔线）
 	bh_recover_ts: 0,        // SAP: 上次兜底 ifup lan 的时刻
+	paired_ts: 0,            // SAP: 上次配对成功的时刻（退出保护窗口）
 	bh_fail: {},             // mode -> 连续自检失败轮数
 	mc_snoop_saved: null,    // WDS 期间关掉 br-lan 组播 snooping 前的原值
 	revoked: {},             // CAP: macnorm -> ts，已被删除的子AP
@@ -4175,7 +4178,7 @@ function sap_rx(req) {
 						// 主路由已删除本机：立即退出组网并恢复接口，
 						// 不用等下一次 leave 广播
 						log("CAP removed this AP (revoked)");
-						uloop.timer(100, sap_leave_network);
+						uloop.timer(100, function() { sap_leave_network(true); });
 					} else {
 						log("CAP auth rejected");
 						link.chan.disconnect();
@@ -4293,8 +4296,16 @@ function sap_rx(req) {
 
 // 子AP 退出组网：清掉本地漫游配置并回到未组网状态。
 // CAP 重置角色时也会通过 UDP 广播触发，leave 帧丢失也能跟随退出。
-sap_leave_network = function() {
+sap_leave_network = function(force) {
 	if (state.cfg.role != "sap") return false;
+	// 刚配对完成的 30s 内忽略退出：此时子路由正在切中继模式、重启无线，
+	// 会短暂收不到 CAP 的 hello，旧逻辑会把它当成「主路由被重置」立刻退网，
+	// 于是「加上了又掉了，还得重新加」。真正被删除时 CAP 会回 revoked，
+	// 那条路径带 force，不受这里的保护影响。
+	if (!force && state.paired_ts && time() - state.paired_ts < 30) {
+		log("ignore leave right after pairing");
+		return false;
+	}
 	state.role_ready = false;
 	// 主路由重置角色/删除本子路由时，关闭中继 AP 模式并恢复配对前接口；
 	// 普通断链不会走到这里，中继 AP 模式保持不变
@@ -4421,6 +4432,7 @@ function srv_rx(conn, req) {
 			state.cfg.token = args.token;
 			state.cfg.cap_ip = args.cap_ip ?? "";
 			state.cfg.role = "sap";
+			state.paired_ts = time();
 			save_config();
 			req.reply({ ok: true });
 			push_event("paired", "", args.cap_ip ?? "");
