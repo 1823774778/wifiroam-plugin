@@ -166,21 +166,11 @@ return baseclass.extend({
             }
         }
     },
-    // 批量禁用/恢复一组控件。禁用时只标记"原本可用"的控件，恢复时也只
-    // 恢复这些控件；原本就按条件置灰的控件（如未开启快速漫游时的
-    // FT 选项、非自定义档位的 RSSI 阈值）保持原状，不会在保存后被
-    // 意外启用。
     setFormDisabled: function (root, on) {
         if (!root) return;
         root.querySelectorAll('input, select, button').forEach(function (el) {
-            if (on) {
-                if (el.disabled) return;
-                el.setAttribute('data-wr-held', '1');
-                el.setAttribute('disabled', 'disabled');
-            } else if (el.hasAttribute('data-wr-held')) {
-                el.removeAttribute('data-wr-held');
-                el.removeAttribute('disabled');
-            }
+            if (on) el.setAttribute('disabled', 'disabled');
+            else el.removeAttribute('disabled');
         });
     },
     pollUntil: function (fn, interval, timeout) {
